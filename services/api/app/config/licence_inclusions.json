@@ -1,0 +1,27 @@
+{
+  "Microsoft 365 E3": {
+    "sku": "M365_E3",
+    "cost_per_user_month": 36,
+    "includes": [
+      "Word",
+      "Excel",
+      "PowerPoint",
+      "Teams",
+      "Outlook",
+      "OneDrive",
+      "SharePoint",
+      "Exchange"
+    ]
+  },
+  "Microsoft 365 E5": {
+    "sku": "M365_E5",
+    "cost_per_user_month": 57,
+    "includes": [
+      "Everything in E3",
+      "Defender",
+      "Purview",
+      "Power BI Pro",
+      "Phone System"
+    ]
+  }
+}
