@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     dashboard_fallback_users: str | None = Field(default=None, alias="DASHBOARD_FALLBACK_USERS")
     dashboard_fallback_query: str | None = Field(default=None, alias="DASHBOARD_FALLBACK_QUERY")
     dashboard_fallback_limit: int = Field(default=6, alias="DASHBOARD_FALLBACK_LIMIT")
+    manager_fallback_map: str | None = Field(default=None, alias="MANAGER_FALLBACK_MAP")
+    default_manager_fallback_email: str | None = Field(default=None, alias="DEFAULT_MANAGER_FALLBACK_EMAIL")
 
     azure_tenant_id: str | None = Field(default=None, alias="AZURE_TENANT_ID")
     azure_client_id: str | None = Field(default=None, alias="AZURE_CLIENT_ID")

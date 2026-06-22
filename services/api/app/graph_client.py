@@ -24,7 +24,7 @@ CATEGORY_PATTERNS: dict[str, list[str]] = {
     "VPN": [r"\bvpn\b", r"\bzpa\b", r"zscaler", r"private access", r"network access"],
     "Azure Portal": [r"azure", r"subscription", r"tenant", r"entra", r"portal"],
     "AI Tools": [r"chatgpt", r"claude", r"copilot", r"openai", r"cursor", r"gemini"],
-    "Inception Apps": [r"inception", r"inceptionai", r"qudra", r"openclaw"],
+    "Internal Apps": [r"internal", r"tenant app", r"company app", r"openclaw"],
     "Helpdesk / Ticketing": [r"jira", r"service ?desk", r"helpdesk", r"servicenow", r"ticket"],
 }
 
@@ -440,13 +440,47 @@ def _get_user_by_id(user_id: str, token: str) -> dict:
     return _graph_get(f"/users/{user_id}", token, params={"$select": USER_SELECT})
 
 
+def _manager_fallback_email(upn: str) -> str | None:
+    normalized = (upn or "").strip().lower()
+    if not normalized:
+        return None
+    for item in (settings.manager_fallback_map or "").split(","):
+        if ":" not in item:
+            continue
+        user_email, manager_email = item.split(":", 1)
+        if user_email.strip().lower() == normalized and manager_email.strip():
+            return manager_email.strip()
+    return (settings.default_manager_fallback_email or "").strip() or None
+
+
+def _manager_from_fallback(upn: str, token: str) -> dict:
+    fallback_email = _manager_fallback_email(upn)
+    if not fallback_email:
+        return {}
+    manager = _get_user_by_email(fallback_email, token)
+    if not manager:
+        return {
+            "display_name": fallback_email,
+            "email": fallback_email,
+            "job_title": None,
+            "source": "configured_fallback",
+        }
+    email = manager.get("mail") or manager.get("userPrincipalName") or fallback_email
+    return {
+        "display_name": manager.get("displayName") or email,
+        "email": email,
+        "job_title": manager.get("jobTitle"),
+        "source": "configured_fallback",
+    }
+
+
 def get_user_manager(upn: str) -> dict:
+    token = get_token()
     try:
-        token = get_token()
         user = _get_user_by_email(upn, token)
         user_id = user.get("id") if user else None
         if not user_id:
-            return {}
+            return _manager_from_fallback(upn, token)
 
         manager = _graph_get(
             f"/users/{user_id}/manager",
@@ -460,9 +494,10 @@ def get_user_manager(upn: str) -> dict:
             "display_name": manager.get("displayName") or email,
             "email": email,
             "job_title": manager.get("jobTitle"),
+            "source": "graph",
         }
     except Exception:
-        return {}
+        return _manager_from_fallback(upn, token)
 
 
 def get_direct_reports(manager_upn: str) -> list[dict]:
