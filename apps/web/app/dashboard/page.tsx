@@ -34,7 +34,7 @@ import { cn } from "@/lib/utils";
 
 const DEMO_TEAM: DashboardTeamMember[] = [
   {
-    upn: "demo.nazish@inceptionai.ai",
+    upn: "demo.nazish@example.com",
     display_name: "Nazish Baliyan",
     job_title: "Researcher",
     department: "AI Research",
@@ -48,7 +48,7 @@ const DEMO_TEAM: DashboardTeamMember[] = [
     days_since_signin: null,
   },
   {
-    upn: "demo.ahmed@inceptionai.ai",
+    upn: "demo.ahmed@example.com",
     display_name: "Ahmed Al-Mansoori",
     job_title: "Engineer",
     department: "Engineering",
@@ -62,7 +62,7 @@ const DEMO_TEAM: DashboardTeamMember[] = [
     days_since_signin: 2,
   },
   {
-    upn: "demo.sara@inceptionai.ai",
+    upn: "demo.sara@example.com",
     display_name: "Sara Ibrahim",
     job_title: "Analyst",
     department: "Operations",
@@ -76,7 +76,7 @@ const DEMO_TEAM: DashboardTeamMember[] = [
     days_since_signin: 1,
   },
   {
-    upn: "demo.khalid@inceptionai.ai",
+    upn: "demo.khalid@example.com",
     display_name: "Khalid Hassan",
     job_title: "Manager",
     department: "Finance",
@@ -90,7 +90,7 @@ const DEMO_TEAM: DashboardTeamMember[] = [
     days_since_signin: 22,
   },
   {
-    upn: "demo.fatima@inceptionai.ai",
+    upn: "demo.fatima@example.com",
     display_name: "Fatima Al-Zaabi",
     job_title: "Coordinator",
     department: "HR",
@@ -116,6 +116,8 @@ const DEMO_DASHBOARD: DashboardIntelligence = {
     pending_approvals: 4,
   },
   team: DEMO_TEAM,
+  data_source: "configured_fallback",
+  source_note: "Demo data is enabled.",
 };
 
 const EMPTY_DASHBOARD: DashboardIntelligence = {
@@ -310,6 +312,7 @@ export default function DashboardPage() {
   }, []);
 
   const dashboardData = data ?? EMPTY_DASHBOARD;
+  const usingFallbackScope = dashboardData.data_source === "configured_fallback";
 
   const filteredTeam = useMemo(
     () => (riskFilter ? dashboardData.team.filter((member) => member.risk_level === riskFilter) : dashboardData.team),
@@ -429,12 +432,17 @@ export default function DashboardPage() {
               Generated at {clientReady ? formatGeneratedAt(dashboardData.generated_at) : "loading time"}
               {usingDemoData ? " - demo data" : ""}
             </p>
+            {!loading && dashboardData.source_note ? (
+              <p className="mt-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-500">
+                {dashboardData.source_note}
+              </p>
+            ) : null}
           </div>
         </CardContent>
       </Card>
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <StatCard icon={Users} label="Total Reports" value={dashboardData.stats.total_reports} helper="Direct reports in scope" tone="text-slate-950" />
+        <StatCard icon={Users} label={usingFallbackScope ? "Users in Scope" : "Total Reports"} value={dashboardData.stats.total_reports} helper={usingFallbackScope ? "Configured live Graph scope" : "Direct reports in scope"} tone="text-slate-950" />
         <StatCard
           icon={ShieldAlert}
           label="High Risk"

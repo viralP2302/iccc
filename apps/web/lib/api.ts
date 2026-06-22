@@ -59,6 +59,8 @@ export type DashboardTeamMember = {
 export type DashboardIntelligence = {
   briefing: string;
   generated_at: string;
+  data_source?: "direct_reports" | "configured_fallback" | "direct_reports_empty";
+  source_note?: string;
   stats: {
     total_reports: number;
     high_risk_count: number;

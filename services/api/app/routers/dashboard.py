@@ -9,6 +9,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import graph_client
+from app.config import settings
 from app.database import get_db
 from app.models import AccessRequest, DashboardBriefing
 from app.orchestrator import IAMOrchestrator
@@ -123,6 +124,52 @@ async def _enrich_reports(reports: list[dict]) -> list[dict]:
     return await asyncio.gather(*(guarded(report) for report in reports))
 
 
+def _configured_fallback_reports() -> list[dict]:
+    limit = max(1, min(_as_int(settings.dashboard_fallback_limit, 6), 12))
+    seen: set[str] = set()
+    reports: list[dict] = []
+
+    configured_users = [
+        item.strip()
+        for item in (settings.dashboard_fallback_users or "").split(",")
+        if item.strip()
+    ]
+    for email in configured_users:
+        if len(reports) >= limit:
+            break
+        try:
+            matches = graph_client.search_users(email)
+        except Exception:
+            matches = []
+        for match in matches:
+            match_email = (match.get("email") or "").lower()
+            if not match_email or match_email in seen:
+                continue
+            seen.add(match_email)
+            reports.append(match)
+            break
+
+    if len(reports) >= limit:
+        return reports[:limit]
+
+    fallback_query = (settings.dashboard_fallback_query or "").strip()
+    if fallback_query:
+        try:
+            matches = graph_client.search_users(fallback_query)
+        except Exception:
+            matches = []
+        for match in matches:
+            match_email = (match.get("email") or "").lower()
+            if not match_email or match_email in seen:
+                continue
+            seen.add(match_email)
+            reports.append(match)
+            if len(reports) >= limit:
+                break
+
+    return reports[:limit]
+
+
 def _fallback_briefing(total_reports: int, high_risk_count: int, waste_monthly: float, pending_approvals: int) -> str:
     return (
         f"Your team of {total_reports} has {high_risk_count} high-risk member(s) "
@@ -169,6 +216,10 @@ async def dashboard_intelligence(
     db: Session = Depends(get_db),
 ) -> dict:
     reports = graph_client.get_direct_reports(manager_upn)
+    data_source = "direct_reports"
+    if not reports:
+        reports = _configured_fallback_reports()
+        data_source = "configured_fallback" if reports else "direct_reports_empty"
     team = await _enrich_reports(reports)
     pending_approvals = (
         db.query(func.count(AccessRequest.id))
@@ -188,7 +239,8 @@ async def dashboard_intelligence(
 
     cached = db.query(DashboardBriefing).filter(DashboardBriefing.manager_upn == manager_upn).first()
     briefing = None
-    if cached is not None and not force_refresh:
+    use_cache = data_source == "direct_reports" and cached is not None and not force_refresh
+    if use_cache:
         cached_generated = cached.generated_at
         if cached_generated.tzinfo is None:
             cached_generated = cached_generated.replace(tzinfo=timezone.utc)
@@ -227,4 +279,12 @@ async def dashboard_intelligence(
             "pending_approvals": _as_int(pending_approvals),
         },
         "team": team,
+        "data_source": data_source,
+        "source_note": (
+            "Using Microsoft Graph direct reports."
+            if data_source == "direct_reports"
+            else "No direct reports were returned by Microsoft Graph, so this dashboard is using configured live Graph users for demo scope."
+            if data_source == "configured_fallback"
+            else "No direct reports or configured dashboard fallback users were returned."
+        ),
     }

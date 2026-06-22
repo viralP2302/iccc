@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     demo_mode: bool = Field(default=False, alias="DEMO_MODE")
     allow_estimated_pricing: bool = Field(default=False, alias="ALLOW_ESTIMATED_PRICING")
     default_operator_email: str | None = Field(default=None, alias="DEFAULT_OPERATOR_EMAIL")
+    dashboard_fallback_users: str | None = Field(default=None, alias="DASHBOARD_FALLBACK_USERS")
+    dashboard_fallback_query: str | None = Field(default=None, alias="DASHBOARD_FALLBACK_QUERY")
+    dashboard_fallback_limit: int = Field(default=6, alias="DASHBOARD_FALLBACK_LIMIT")
 
     azure_tenant_id: str | None = Field(default=None, alias="AZURE_TENANT_ID")
     azure_client_id: str | None = Field(default=None, alias="AZURE_CLIENT_ID")
@@ -91,6 +94,13 @@ class Settings(BaseSettings):
     def _blank_lookback_uses_default(cls, value):
         if value == "":
             return 24
+        return value
+
+    @field_validator("dashboard_fallback_limit", mode="before")
+    @classmethod
+    def _blank_dashboard_limit_uses_default(cls, value):
+        if value == "":
+            return 6
         return value
 
     @property
