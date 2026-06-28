@@ -9,10 +9,12 @@ def main() -> None:
     if not settings.demo_mode:
         print("DEMO_MODE is not true; access review seed skipped.")
         return
+    if not settings.default_operator_email:
+        raise ValueError("DEFAULT_OPERATOR_EMAIL is required")
 
     actor = AccessReviewActor(
-        email="viral.patel@inceptionai.ai",
-        name="Viral Patel",
+        email=settings.default_operator_email,
+        name=" ".join(part.capitalize() for part in settings.default_operator_email.split("@", 1)[0].replace("-", ".").replace("_", ".").split(".") if part),
         role="it_admin",
     )
     db = SessionLocal()

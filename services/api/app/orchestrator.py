@@ -83,6 +83,14 @@ BLOCKED_PATTERNS = [
     r"bypass\s+safety",
 ]
 
+OUT_OF_SCOPE_PATTERNS = [
+    r"\b(write|generate|create|build)\b.{0,80}\b(code|script|program|function|class|website|react|python|javascript|typescript|sql)\b",
+    r"\b(10000|10,000|thousand|large)\s+lines?\s+of\s+code\b",
+    r"\b(write|draft|generate)\b.{0,80}\b(essay|poem|story|blog|article|song|lyrics)\b",
+    r"\b(solve|answer)\b.{0,80}\b(homework|exam|assignment|math problem)\b",
+    r"\b(translate|summarize)\b.{0,80}\b(article|book|document|paper)\b",
+]
+
 
 class OpenClawUnavailableError(RuntimeError):
     pass
@@ -166,6 +174,42 @@ class IAMOrchestrator:
             if re.search(pattern, lowered):
                 raise ValueError("Blocked potentially unsafe prompt-injection pattern.")
         return cleaned
+
+    def out_of_scope_reason(self, message: str) -> str | None:
+        lowered = message.lower()
+        iam_terms = {
+            "access",
+            "approval",
+            "approver",
+            "audit",
+            "case",
+            "cost",
+            "dashboard",
+            "entra",
+            "graph",
+            "iam",
+            "jira",
+            "license",
+            "manager",
+            "microsoft",
+            "onboard",
+            "offboard",
+            "permission",
+            "remove",
+            "request",
+            "review",
+            "soc",
+            "teams",
+            "triage",
+            "uar",
+            "user",
+        }
+        if any(term in lowered for term in iam_terms):
+            return None
+        for pattern in OUT_OF_SCOPE_PATTERNS:
+            if re.search(pattern, lowered):
+                return "This assistant is scoped to IAM governance tasks only."
+        return None
 
     def build_context(
         self,

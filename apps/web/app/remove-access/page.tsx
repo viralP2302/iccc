@@ -365,7 +365,7 @@ function RemoveAccessContent() {
     <section className="space-y-6">
       <div className="grid gap-3 md:grid-cols-3">
         {stepLabels.map((label, index) => (
-          <div key={label} className={`rounded-xl border p-4 ${index + 1 === step ? "border-indigo-200 bg-indigo-50" : "border-gray-200 bg-white"}`}>
+          <div key={label} className={`rounded-xl border p-4 ${index + 1 === step ? "border-[#bfe56f] bg-[#effad8]" : "border-gray-200 bg-white"}`}>
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Step {index + 1}</p>
             <p className="mt-2 font-semibold text-slate-900">{label}</p>
           </div>
@@ -414,7 +414,7 @@ function RemoveAccessContent() {
                   {displayedProfiles.map((profile) => (
                     <button
                       key={profile.id}
-                      className={`rounded-xl border p-4 text-left ${employee.email === profile.email ? "border-indigo-200 bg-indigo-50" : "border-gray-200 bg-white"}`}
+                      className={`rounded-xl border p-4 text-left ${employee.email === profile.email ? "border-[#bfe56f] bg-[#effad8]" : "border-gray-200 bg-white"}`}
                       onClick={() => {
                         setQuery(profile.display_name);
                         setSelectedEmployee(profile);
@@ -494,7 +494,7 @@ function RemoveAccessContent() {
 
           {step === 2 ? (
             <div className="space-y-4">
-              <div className="rounded-xl border border-indigo-100 bg-indigo-50 px-4 py-3 text-sm text-indigo-800">
+              <div className="rounded-xl border border-[#d4ec9d] bg-[#effad8] px-4 py-3 text-sm text-[#2f4700]">
                 Only direct user app assignments can be selected for removal in this flow. Group, license, and infrastructure access are shown as evidence and should be handled by the group owner or platform owner.
               </div>
               {removalOptions?.options.length ? (
@@ -610,9 +610,9 @@ function RemovalOptionRow({ checked, onToggle, option }: { checked: boolean; onT
   return (
     <label
       className={`flex gap-4 rounded-2xl border p-4 transition ${
-        checked ? "border-indigo-200 bg-indigo-50" : "border-gray-200 bg-white"
+        checked ? "border-[#bfe56f] bg-[#effad8]" : "border-gray-200 bg-white"
       } ${
-        actionable ? "cursor-pointer hover:border-indigo-100" : "cursor-not-allowed opacity-60 grayscale"
+        actionable ? "cursor-pointer hover:border-[#d4ec9d]" : "cursor-not-allowed opacity-60 grayscale"
       }`}
     >
       <div className="pt-1">

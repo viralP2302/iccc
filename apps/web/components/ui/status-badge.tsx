@@ -13,7 +13,7 @@ const statusStyles: Record<string, string> = {
   Healthy: "border-emerald-100 bg-emerald-50 text-emerald-700",
   Warning: "border-amber-100 bg-amber-50 text-amber-700",
   Severe: "border-rose-100 bg-rose-50 text-rose-700",
-  Queued: "border-indigo-100 bg-indigo-50 text-indigo-700",
+  Queued: "border-[#d4ec9d] bg-[#effad8] text-[#2f4700]",
   Active: "border-emerald-100 bg-emerald-50 text-emerald-700",
   Inactive: "border-slate-200 bg-slate-100 text-slate-600",
   "Inactive Candidate": "border-rose-100 bg-rose-50 text-rose-700",

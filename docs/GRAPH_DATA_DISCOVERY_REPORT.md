@@ -360,6 +360,5 @@ Invoke-RestMethod "http://localhost:8000/api/admin/entitlements/candidates" | Co
 Inspect one user access profile:
 
 ```powershell
-Invoke-RestMethod "http://localhost:8000/api/users/roopchandrareddy.mit@inceptionai.ai/access-profile" | ConvertTo-Json -Depth 10
+Invoke-RestMethod "http://localhost:8000/api/users/user@example.com/access-profile" | ConvertTo-Json -Depth 10
 ```
-

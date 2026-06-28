@@ -244,7 +244,7 @@ function SortButton({
     <button
       className={cn(
         "inline-flex min-h-11 items-center gap-1 rounded-md px-1 text-xs font-semibold uppercase tracking-wide transition-colors",
-        active ? "text-indigo-700" : "text-slate-500 hover:text-slate-900",
+        active ? "text-[#2f4700]" : "text-slate-500 hover:text-slate-900",
       )}
       onClick={onClick}
       type="button"
@@ -409,14 +409,14 @@ export default function DashboardPage() {
 
       <Card className="rounded-lg border-slate-200 bg-slate-50 shadow-none">
         <CardContent className="flex gap-4 p-5">
-          <div className="mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white text-indigo-600 shadow-sm">
+          <div className="mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white text-[#5f9200] shadow-sm">
             <Sparkles className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-3">
               <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">AI Summary</p>
               <button
-                className="ml-auto inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-xs font-medium text-slate-500 transition-colors hover:text-slate-800 disabled:opacity-50"
+                className="ml-auto inline-flex min-h-11 items-center gap-1 rounded-md border border-transparent bg-[#8bd80b] px-2.5 text-xs font-semibold text-[#11130c] transition-colors hover:bg-[#a8f133] disabled:opacity-50"
                 disabled={refreshing}
                 onClick={() => void handleRefresh()}
                 type="button"
@@ -546,7 +546,7 @@ export default function DashboardPage() {
                         </TableCell>
                         <TableCell className="text-right">
                           <Link
-                            className="inline-flex h-9 items-center justify-center rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-slate-700 transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
+                            className="inline-flex h-9 items-center justify-center rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-slate-700 transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8bd80b] focus-visible:ring-offset-2"
                             href={`/assistant?user=${encodeURIComponent(member.upn)}`}
                             onClick={(event) => event.stopPropagation()}
                           >
@@ -599,7 +599,7 @@ export default function DashboardPage() {
             <CardTitle>License Cost Breakdown</CardTitle>
             {highestCostMember ? (
               <Link
-                className="inline-flex h-9 items-center justify-center rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-slate-700 transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
+                className="inline-flex h-9 items-center justify-center rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-slate-700 transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8bd80b] focus-visible:ring-offset-2"
                 href={`/cost-optimization?email=${encodeURIComponent(highestCostMember.upn)}`}
               >
                 Open Cost Optimization

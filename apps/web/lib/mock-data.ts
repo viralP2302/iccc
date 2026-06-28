@@ -332,7 +332,7 @@ export const userProfiles: UserProfile[] = [
     key: "viral",
     name: "Viral Patel",
     avatar: "VP",
-    email: "Viral.Patel@inceptionai.ai",
+    email: "demo.operator@example.com",
     department: "Student",
     manager: "Faculty Advisor",
     employeeType: "Graduate Researcher",

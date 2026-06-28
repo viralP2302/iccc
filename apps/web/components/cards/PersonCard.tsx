@@ -1,4 +1,4 @@
-﻿import { useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, ChevronDown, Laptop, ShieldCheck, TrendingDown, Users } from "lucide-react";
 
@@ -45,11 +45,11 @@ export function PersonCard({ card, onSelectPerson }: Props) {
     );
 
     return (
-      <div className="rounded-[24px] border border-slate-200/90 bg-white/95 p-4 shadow-[0_18px_42px_-32px_rgba(15,23,42,0.24)] transition-all duration-200 hover:border-indigo-100 hover:shadow-[0_22px_46px_-34px_rgba(79,70,229,0.22)]">
+      <div className="rounded-[24px] border border-slate-200/90 bg-white/95 p-4 shadow-[0_18px_42px_-32px_rgba(15,23,42,0.24)] transition-all duration-200 hover:border-[#d4ec9d] hover:shadow-[0_22px_46px_-34px_rgba(139,216,11,0.20)]">
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex items-start gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-50 text-sm font-semibold text-indigo-700 ring-1 ring-indigo-100">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#effad8] text-sm font-semibold text-[#2f4700] ring-1 ring-[#d4ec9d]">
                 {initials}
               </div>
               <div className="min-w-0">
@@ -79,7 +79,7 @@ export function PersonCard({ card, onSelectPerson }: Props) {
               ) : null}
               {onSelectPerson ? (
                 <button
-                  className="rounded-full border border-indigo-200 bg-indigo-50 px-3.5 py-1.5 text-sm font-semibold text-indigo-700 transition hover:border-indigo-300 hover:bg-indigo-100"
+                  className="rounded-full border border-[#bfe56f] bg-[#effad8] px-3.5 py-1.5 text-sm font-semibold text-[#2f4700] transition hover:border-[#a9d64b] hover:bg-[#e4f7c5]"
                   onClick={() => onSelectPerson(singlePerson.email)}
                   type="button"
                 >
@@ -112,7 +112,7 @@ export function PersonCard({ card, onSelectPerson }: Props) {
                 </div>
                 {hasPreviewOverflow ? (
                   <button
-                    className="text-sm font-medium text-indigo-700 transition hover:text-indigo-800"
+                    className="text-sm font-medium text-[#2f4700] transition hover:text-[#2f4700]"
                     onClick={() => setPreviewOpen((current) => !current)}
                     type="button"
                   >
@@ -125,7 +125,7 @@ export function PersonCard({ card, onSelectPerson }: Props) {
                 {microsoftSummary ? (
                   <div className="lg:col-span-2">
                     <button
-                      className="flex w-full items-center justify-between gap-3 rounded-2xl border border-indigo-100 bg-white px-3.5 py-3 text-left shadow-sm transition hover:border-indigo-200 hover:bg-indigo-50/45"
+                      className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[#d4ec9d] bg-white px-3.5 py-3 text-left shadow-sm transition hover:border-[#bfe56f] hover:bg-[#effad8]/45"
                       onClick={() => setMicrosoftExpanded((current) => !current)}
                       type="button"
                     >
@@ -133,10 +133,10 @@ export function PersonCard({ card, onSelectPerson }: Props) {
                         <span className="block text-sm font-semibold text-slate-900">{microsoftSummary.label}</span>
                         <span className="mt-1 block text-xs text-slate-500">Grouped Microsoft licence and app access</span>
                       </span>
-                      <ChevronDown className={`h-4 w-4 shrink-0 text-indigo-600 transition-transform ${microsoftExpanded ? "rotate-180" : ""}`} />
+                      <ChevronDown className={`h-4 w-4 shrink-0 text-[#5f9200] transition-transform ${microsoftExpanded ? "rotate-180" : ""}`} />
                     </button>
                     {microsoftExpanded ? (
-                      <div className="mt-2 flex flex-wrap gap-2 rounded-2xl border border-indigo-100 bg-indigo-50/35 p-3">
+                      <div className="mt-2 flex flex-wrap gap-2 rounded-2xl border border-[#d4ec9d] bg-[#effad8]/35 p-3">
                         {microsoftSummary.items.map((item) => (
                           <Badge key={item} variant="outline">{item}</Badge>
                         ))}
@@ -170,7 +170,7 @@ export function PersonCard({ card, onSelectPerson }: Props) {
 
           <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
             <button
-              className="rounded-full border border-indigo-200 bg-indigo-50 px-3.5 py-1.5 text-sm font-semibold text-indigo-700 transition hover:border-indigo-300 hover:bg-indigo-100"
+              className="rounded-full border border-[#bfe56f] bg-[#effad8] px-3.5 py-1.5 text-sm font-semibold text-[#2f4700] transition hover:border-[#a9d64b] hover:bg-[#e4f7c5]"
               onClick={() => router.push(accessUrl("/add-access", singlePerson.email, singlePerson.display_name))}
               type="button"
             >
@@ -253,14 +253,14 @@ export function PersonCard({ card, onSelectPerson }: Props) {
             key={`${person.email}-${person.id ?? "local"}`}
             className={cn(
               "w-full rounded-[22px] border border-slate-200 bg-slate-50/72 p-3 text-left transition-all duration-200",
-              onSelectPerson ? "hover:border-indigo-200 hover:bg-white hover:shadow-[0_16px_30px_-24px_rgba(79,70,229,0.26)]" : "",
+              onSelectPerson ? "hover:border-[#bfe56f] hover:bg-white hover:shadow-[0_16px_30px_-24px_rgba(139,216,11,0.22)]" : "",
             )}
             onClick={() => onSelectPerson?.(person.email)}
             type="button"
           >
             <div className="flex items-start justify-between gap-4">
               <div className="flex min-w-0 items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-indigo-50 text-sm font-semibold text-indigo-700 ring-1 ring-indigo-100">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#effad8] text-sm font-semibold text-[#2f4700] ring-1 ring-[#d4ec9d]">
                   {person.display_name
                     .split(" ")
                     .slice(0, 2)
@@ -310,7 +310,7 @@ export function PersonCard({ card, onSelectPerson }: Props) {
               </div>
 
               {onSelectPerson ? (
-                <span className="shrink-0 rounded-full border border-indigo-200 bg-white px-3 py-1.5 text-sm font-semibold text-indigo-700 shadow-sm">
+                <span className="shrink-0 rounded-full border border-[#bfe56f] bg-white px-3 py-1.5 text-sm font-semibold text-[#2f4700] shadow-sm">
                   Choose
                 </span>
               ) : null}
@@ -390,7 +390,7 @@ function SectionBlock({
   visibleCount: number;
   tone: "indigo" | "blue";
 }) {
-  const toneClass = tone === "indigo" ? "bg-indigo-50 text-indigo-700" : "bg-sky-50 text-sky-700";
+  const toneClass = tone === "indigo" ? "bg-[#effad8] text-[#2f4700]" : "bg-sky-50 text-sky-700";
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">

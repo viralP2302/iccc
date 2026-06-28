@@ -15,3 +15,6 @@ export const DEFAULT_OPERATOR_NAME =
   process.env.NEXT_PUBLIC_OPERATOR_NAME || (DEFAULT_OPERATOR_EMAIL ? nameFromEmail(DEFAULT_OPERATOR_EMAIL) : "");
 
 export const DEFAULT_MANAGER_UPN = process.env.NEXT_PUBLIC_MANAGER_UPN || "";
+
+// Temporary until Entra SSO/domain discovery is enforced.
+export const DEFAULT_UPN_DOMAIN = process.env.NEXT_PUBLIC_UPN_DOMAIN || "example.com";

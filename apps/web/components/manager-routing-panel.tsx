@@ -33,20 +33,20 @@ export function ManagerRoutingPanel({
         <div>
           <p className="text-sm font-semibold text-slate-900">Approval routing</p>
           <p className="mt-1 text-sm text-slate-500">
-            Manager is resolved from Microsoft Graph. Search below only when you need a manual override.
+            Approver is resolved from Microsoft Graph when available. Search below to manually route this request.
           </p>
         </div>
         {hasManager ? (
           <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
             <UserCheck className="h-3.5 w-3.5" />
-            Manager selected
+            Approver selected
           </span>
         ) : null}
       </div>
 
       <div className="mt-4 rounded-xl border border-white bg-white px-4 py-3">
         {loading ? (
-          <p className="text-sm text-slate-500">Resolving manager from Graph...</p>
+          <p className="text-sm text-slate-500">Resolving approver from Graph...</p>
         ) : hasManager ? (
           <div>
             <p className="font-semibold text-slate-900">{manager?.display_name || manager?.email}</p>
@@ -54,13 +54,13 @@ export function ManagerRoutingPanel({
             {manager?.job_title ? <p className="mt-1 text-xs text-slate-500">{manager.job_title}</p> : null}
           </div>
         ) : (
-          <p className="text-sm text-amber-700">{error || "Manager not returned by Microsoft Graph; routing to IAM operations."}</p>
+          <p className="text-sm text-amber-700">{error || "Approver not returned by Microsoft Graph. Select an approver manually or use IAM operations fallback."}</p>
         )}
       </div>
 
       <div className="mt-4 flex gap-3">
         <Input
-          placeholder="Search manager override"
+          placeholder="Search approver override"
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={(event) => {
@@ -80,7 +80,7 @@ export function ManagerRoutingPanel({
         <div className="mt-3 grid gap-2">
           {results.slice(0, 4).map((person) => (
             <button
-              className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-left transition hover:border-indigo-200 hover:bg-indigo-50"
+              className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-left transition hover:border-[#bfe56f] hover:bg-[#effad8]"
               key={person.id}
               onClick={() => onSelect(person)}
               type="button"

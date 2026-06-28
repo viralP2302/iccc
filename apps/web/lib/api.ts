@@ -529,6 +529,298 @@ export type UserCostOptimization = {
   apps: CostOptimizationApp[];
 };
 
+export type InfrastructureCostSubscription = {
+  subscription_id: string;
+  name: string;
+  state: string;
+  product_group: string;
+  environment: string;
+  is_tagged: boolean;
+    is_active: boolean;
+    first_seen_at: string | null;
+    last_seen_at: string | null;
+    state_changed_at?: string | null;
+    disabled_since_at?: string | null;
+    disabled_days?: number | null;
+    cost_snapshot_at?: string | null;
+    cost_usd: number;
+  currency: string;
+  is_waste_signal: boolean;
+  waste_reason: string | null;
+  potential_savings?: number | null;
+  waste_resource_count?: number | null;
+  owner_email?: string | null;
+  notes?: string | null;
+  tagged_by?: string | null;
+  tagged_at?: string | null;
+};
+
+export type InfrastructureCostGroup = {
+  group: string;
+  total_cost: number;
+  sub_count: number;
+};
+
+export type InfrastructureCostEnvironment = {
+  env: string;
+  total_cost: number;
+  sub_count: number;
+};
+
+export type InfrastructureCostOverview = {
+  total_cost_usd: number;
+  enabled_count: number;
+  disabled_count: number;
+  untagged_count: number;
+  subscriptions: InfrastructureCostSubscription[];
+  by_product_group: InfrastructureCostGroup[];
+  by_environment: InfrastructureCostEnvironment[];
+  waste_signals: InfrastructureCostSubscription[];
+  last_synced: string | null;
+  cache_age_minutes: number | null;
+  syncing: boolean;
+  currency: string;
+  potential_savings_usd?: number;
+  analyzed_subscription_count?: number;
+  range_label?: string;
+  range_start?: string;
+  range_end?: string;
+  data_source?: "cache" | "azure_live";
+  is_custom_range?: boolean;
+};
+
+export type InfrastructureCostSubscriptionDetail = {
+  subscription: InfrastructureCostSubscription;
+  trend: Array<{ billing_period: string; cost_usd: number }>;
+  trend_insights?: {
+    current_cost: number;
+    previous_cost: number | null;
+    change_amount: number | null;
+    change_percent: number | null;
+    projected_month_end: number;
+    projected_delta?: number | null;
+    projection_method: string;
+    confidence: string;
+    warnings: string[];
+  };
+  service_breakdown: Array<{ service_name: string; cost_usd: number }>;
+  sync_warning?: string | null;
+  range_label?: string;
+  range_start?: string;
+  range_end?: string;
+  data_source?: "cache" | "azure_live";
+  is_custom_range?: boolean;
+};
+
+export type SubscriptionBillingHistory = {
+  subscription_id: string;
+  name: string;
+  state: string;
+  disabled_since_at: string | null;
+  data_source: "cache" | "azure_live" | "cache_stale";
+  throttled: boolean;
+  fetched_at: string;
+  daily: Array<{ date: string; cost_usd: number }>;
+  monthly: Array<{ billing_period: string; cost_usd: number }>;
+  last_billed_date: string | null;
+  first_billed_date: string | null;
+  total_in_window_usd: number;
+  currency: string;
+};
+
+export type SubscriptionServiceBreakdown = {
+  subscription_id: string;
+  name: string;
+  headline_cost_usd: number | null;
+  resource_mapped_usd: number;
+  total_usd: number;
+  currency: string;
+  data_source: "cache" | "azure_live" | "cache_stale";
+  throttled: boolean;
+  fetched_at: string;
+  services: Array<{ service_name: string; cost_usd: number }>;
+};
+
+export type InfrastructureCostSyncStatus = {
+  id?: number;
+  status: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+  last_synced: string | null;
+  subscriptions_fetched: number;
+  new_subscriptions: number;
+  error_message: string | null;
+  triggered_by?: string;
+};
+
+export type TopologyAttribution = {
+  user_upn: string | null;
+  user_name: string | null;
+  attribution_type: "role_assignment" | "last_caller";
+  role: string | null;
+  last_action_at: string | null;
+};
+
+export type TopologyInsight = {
+  insight_text: string;
+  action: string | null;
+  confidence: number | null;
+};
+
+export type WasteSignal =
+  | "idle_running_vm"
+  | "orphaned_disk"
+  | "stopped_but_paying"
+  | "deallocated_vm"
+  | "unattached_ip"
+  | "old_snapshot"
+  | "idle_resource"
+  // legacy signals (kept for backward compatibility)
+  | "idle_vm"
+  | "cold_storage";
+
+export type TopologyResource = {
+  id: string;
+  name: string;
+  resource_type: string;
+  sku: string | null;
+  location: string | null;
+  tags: Record<string, string>;
+  cost_mtd: number | null;
+  power_state: string | null;
+  cpu_avg_30d: number | null;
+  days_idle: number | null;
+  waste_signal: WasteSignal | null;
+  waste_severity: "high" | "medium" | "low" | null;
+  monthly_saving: number | null;
+  last_active_at: string | null;
+  created_at: string | null;
+  days_running: number | null;
+  properties: Record<string, string | number | boolean | null> | null;
+  cpu?: CpuTrend | null;
+  attribution: TopologyAttribution[];
+  insight: TopologyInsight | null;
+};
+
+export type CpuTrend = {
+  avg: number | null;
+  max: number | null;
+  idle_days: number | null;
+  series: { date: string; cpu: number }[];
+};
+
+export type TopologyResourceGroup = {
+  id: string;
+  name: string;
+  location: string | null;
+  cost_mtd: number | null;
+  resources: TopologyResource[];
+};
+
+export type WasteSummaryBucket = {
+  signal: WasteSignal | string;
+  label: string;
+  count: number;
+  monthly_saving: number;
+};
+
+export type SubscriptionTopology = {
+  subscription_id: string;
+  subscription_name: string;
+  cost_mtd: number | null;
+  cost_forecast_eom: number | null;
+  forecast_method: string | null;
+  resource_groups: TopologyResourceGroup[];
+  last_synced: string | null;
+  analyzed_at?: string | null;
+  cost_fetch_status?: "ok" | "throttled" | "stale" | "error" | string | null;
+  cost_fetched_at?: string | null;
+  potential_savings?: number;
+  waste_resource_count?: number;
+  waste_summary?: WasteSummaryBucket[];
+  empty_resource_groups?: string[];
+};
+
+export type LaPricingOption = {
+  label: string;
+  monthly_cost: number;
+};
+
+export type LaPricingRecommendation = {
+  current_tier: string;
+  current_monthly_cost: number;
+  recommended_tier: string;
+  recommended_monthly_cost: number;
+  monthly_saving: number;
+  should_switch: boolean;
+  options: LaPricingOption[];
+};
+
+export type LaRetention = {
+  flagged: boolean;
+  retention_days: number | null;
+  suggested_retention_days?: number;
+  monthly_saving: number;
+  capped?: boolean;
+};
+
+export type LaNoisyTable = {
+  data_type: string;
+  gb: number;
+};
+
+export type LaWorkspace = {
+  id: string;
+  name: string;
+  location: string | null;
+  retention_days: number | null;
+  sku: string;
+  daily_cap_gb: number | null;
+  monthly_cost: number;
+  monthly_gb: number;
+  ingestion_access: boolean;
+  pricing: LaPricingRecommendation;
+  retention: LaRetention;
+  noisy_tables: LaNoisyTable[];
+  potential_saving: number;
+};
+
+export type LogAnalyticsAnalysis = {
+  subscription_id: string;
+  workspace_count: number;
+  ingestion_access: boolean;
+  total_monthly_cost: number;
+  total_potential_saving: number;
+  workspaces: LaWorkspace[];
+};
+
+export type OrgLaWorkspace = LaWorkspace & {
+  subscription_id: string;
+  subscription_name: string;
+};
+
+export type OrgLogAnalytics = {
+  workspace_count: number;
+  subscription_count: number;
+  ingestion_access: boolean;
+  total_monthly_cost: number;
+  total_potential_saving: number;
+  workspaces: OrgLaWorkspace[];
+  errors: string[];
+  fetched_at: string;
+  data_source: "azure_live" | "cache";
+};
+
+export type ResourceInsightResponse =
+  | {
+      resource_id: string;
+      insight_text: string;
+      action: string | null;
+      confidence: number | null;
+      generated_at: string | null;
+    }
+  | { detail: string };
+
 export type AgentStatus = "ok" | "needs_clarification" | "action_complete" | "error";
 
 export type PersonCardPerson = {
@@ -927,6 +1219,64 @@ export const api = {
   getUserRemovalOptions: (email: string) => apiFetch<UserRemovalOptions>(`/api/users/${encodeURIComponent(email)}/removal-options`),
   getUserCostOptimization: (email: string, inactiveDays = 30) =>
     apiFetch<UserCostOptimization>(`/api/cost-optimization/users/${encodeURIComponent(email)}?inactive_days=${inactiveDays}`),
+  getInfrastructureCostOverview: (options?: { force?: boolean; range?: string; fromDate?: string; toDate?: string }) => {
+    const searchParams = new URLSearchParams();
+    if (options?.force) searchParams.set("force", "true");
+    if (options?.range) searchParams.set("range", options.range);
+    if (options?.fromDate) searchParams.set("from_date", options.fromDate);
+    if (options?.toDate) searchParams.set("to_date", options.toDate);
+    const query = searchParams.toString();
+    return appFetch<InfrastructureCostOverview>(`/api/cost/overview${query ? `?${query}` : ""}`);
+  },
+  getInfrastructureSubscriptions: (filters?: { product_group?: string; environment?: string; state?: string }) => {
+    const searchParams = new URLSearchParams();
+    if (filters?.product_group) searchParams.set("product_group", filters.product_group);
+    if (filters?.environment) searchParams.set("environment", filters.environment);
+    if (filters?.state) searchParams.set("state", filters.state);
+    const query = searchParams.toString();
+    return appFetch<{ subscriptions: InfrastructureCostSubscription[]; total: number }>(`/api/cost/subscriptions${query ? `?${query}` : ""}`);
+  },
+  getInfrastructureSubscription: (subscriptionId: string, options?: { range?: string; fromDate?: string; toDate?: string }) => {
+    const searchParams = new URLSearchParams();
+    if (options?.range) searchParams.set("range", options.range);
+    if (options?.fromDate) searchParams.set("from_date", options.fromDate);
+    if (options?.toDate) searchParams.set("to_date", options.toDate);
+    const query = searchParams.toString();
+    return appFetch<InfrastructureCostSubscriptionDetail>(`/api/cost/subscriptions/${encodeURIComponent(subscriptionId)}${query ? `?${query}` : ""}`);
+  },
+  getSubscriptionBillingHistory: (subscriptionId: string, refresh = false) =>
+    appFetch<SubscriptionBillingHistory>(
+      `/api/cost/subscriptions/${encodeURIComponent(subscriptionId)}/billing-history${refresh ? "?refresh=true" : ""}`,
+    ),
+  getSubscriptionServiceBreakdown: (subscriptionId: string, refresh = false) =>
+    appFetch<SubscriptionServiceBreakdown>(
+      `/api/cost/subscriptions/${encodeURIComponent(subscriptionId)}/service-breakdown${refresh ? "?refresh=true" : ""}`,
+    ),
+  updateInfrastructureSubscriptionTag: (
+    subscriptionId: string,
+    payload: { product_group: string; environment: string; owner_email?: string | null; notes?: string | null },
+  ) =>
+    appFetch<{ subscription: InfrastructureCostSubscription }>(`/api/cost/subscriptions/${encodeURIComponent(subscriptionId)}/tag`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  getInfrastructureCostSyncStatus: () => appFetch<InfrastructureCostSyncStatus>("/api/cost/sync/status"),
+  getSubscriptionTopology: (subscriptionId: string) =>
+    appFetch<SubscriptionTopology>(`/api/cost/subscriptions/${encodeURIComponent(subscriptionId)}/topology`),
+  triggerTopologySync: (subscriptionId: string) =>
+    appFetch<{ status: string; subscription_id: string; message: string }>(
+      `/api/cost/subscriptions/${encodeURIComponent(subscriptionId)}/sync-topology`,
+      { method: "POST" },
+    ),
+  getResourceInsight: (resourceId: string) =>
+    appFetch<ResourceInsightResponse>(`/api/cost/resources/${encodeURIComponent(resourceId)}/insight`),
+  getLogAnalytics: (subscriptionId: string) =>
+    appFetch<LogAnalyticsAnalysis>(`/api/cost/subscriptions/${encodeURIComponent(subscriptionId)}/log-analytics`),
+
+  getOrgLogAnalytics: (refresh = false) =>
+    appFetch<OrgLogAnalytics>(`/api/cost/log-analytics${refresh ? "?refresh=true" : ""}`),
+  refreshResource: (resourceId: string) =>
+    appFetch<TopologyResource>(`/api/cost/resources/${encodeURIComponent(resourceId)}/refresh`, { method: "POST" }),
   agentMessage: (payload: { message: string; session_id?: string; conversation_id?: number | null; user_email?: string }) =>
     appFetch<AgentResponseEnvelope>("/api/agent/message", {
       method: "POST",

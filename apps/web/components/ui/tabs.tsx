@@ -79,9 +79,10 @@ export function TabsTrigger({
     <button
       className={cn(
         "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-        isActive ? "bg-white text-indigo-700 shadow-sm" : "text-slate-600 hover:text-slate-900",
+        isActive ? "bg-white text-[#2f4700] shadow-sm" : "text-slate-600 hover:text-slate-900",
         className,
       )}
+      data-state={isActive ? "active" : "inactive"}
       onClick={() => setValue(value)}
       type="button"
     >

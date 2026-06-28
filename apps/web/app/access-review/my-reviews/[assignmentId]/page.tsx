@@ -150,7 +150,7 @@ export default function AccessReviewAssignmentPage({ params }: { params: { assig
     <div className="space-y-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <Link href="/access-review/my-reviews" className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 hover:text-indigo-700">
+          <Link href="/access-review/my-reviews" className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 hover:text-[#2f4700]">
             <ArrowLeft className="h-4 w-4" />
             Back to my reviews
           </Link>
@@ -160,7 +160,11 @@ export default function AccessReviewAssignmentPage({ params }: { params: { assig
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={loadAssignment}>
+          <Button
+            className="border-transparent bg-[#8bd80b] font-semibold text-[#11130c] hover:bg-[#a8f133]"
+            onClick={loadAssignment}
+            variant="outline"
+          >
             <RefreshCw className="mr-2 h-4 w-4" />
             Refresh
           </Button>
@@ -230,7 +234,7 @@ export default function AccessReviewAssignmentPage({ params }: { params: { assig
                             <p className="font-semibold text-slate-950">{item.application}</p>
                             <p className="mt-1 text-xs text-slate-500">{item.permission_level || "Assigned access"}</p>
                             {item.revoke_case_number ? (
-                              <Link className="mt-2 inline-flex text-xs font-medium text-indigo-600 hover:text-indigo-700" href={`/cases/${item.revoke_case_number}`}>
+                              <Link className="mt-2 inline-flex text-xs font-medium text-[#5f9200] hover:text-[#2f4700]" href={`/cases/${item.revoke_case_number}`}>
                                 {item.revoke_case_number}
                               </Link>
                             ) : null}
@@ -304,7 +308,7 @@ function RevieweeButton({
       type="button"
       className={cn(
         "w-full rounded-xl border p-3 text-left transition",
-        selected ? "border-indigo-200 bg-indigo-50/80" : "border-slate-100 bg-slate-50/70 hover:bg-white",
+        selected ? "border-[#bfe56f] bg-[#effad8]/80" : "border-slate-100 bg-slate-50/70 hover:bg-white",
       )}
       onClick={onSelect}
     >

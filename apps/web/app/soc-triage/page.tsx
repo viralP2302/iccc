@@ -221,7 +221,7 @@ export default function SocTriagePage() {
     <div className="space-y-5">
       <section className="flex flex-col gap-4 rounded-2xl border border-white/70 bg-white/82 p-5 shadow-sm lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-600">SOC triage memory</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#5f9200]">SOC triage memory</p>
           <h2 className="mt-2 text-2xl font-semibold text-slate-950">Sentinel Alert Triage</h2>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
             Retrieve similar historical alerts, show analyst closure memory, add IAM context, and record the human decision locally.
@@ -310,7 +310,7 @@ export default function SocTriagePage() {
                     type="button"
                     className={cn(
                       "w-full rounded-xl border p-3 text-left transition",
-                      selectedAlertId === alert.id ? "border-indigo-200 bg-indigo-50/80" : "border-slate-100 bg-slate-50/70 hover:bg-white",
+                      selectedAlertId === alert.id ? "border-[#bfe56f] bg-[#effad8]/80" : "border-slate-100 bg-slate-50/70 hover:bg-white",
                     )}
                     onClick={() => setSelectedAlertId(alert.id)}
                   >
@@ -390,7 +390,7 @@ export default function SocTriagePage() {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-indigo-100 bg-indigo-50/60 p-4 text-sm leading-6 text-slate-700">
+                <div className="rounded-xl border border-[#d4ec9d] bg-[#effad8]/60 p-4 text-sm leading-6 text-slate-700">
                   {analysis.openclaw_explanation}
                 </div>
 

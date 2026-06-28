@@ -112,7 +112,7 @@ export default function AccessReviewPage() {
     <div className="space-y-6">
       <section className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-600">Security governance</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#5f9200]">Security governance</p>
           <h2 className="mt-2 text-2xl font-semibold text-slate-950">Access Reviews</h2>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
             Launch manager recertification campaigns, track review progress, and convert revoke decisions into standard IAM cases.
@@ -123,7 +123,11 @@ export default function AccessReviewPage() {
             <ShieldCheck className="mr-2 h-4 w-4" />
             Seed Demo
           </Button>
-          <Button variant="outline" onClick={loadCampaigns}>
+          <Button
+            className="border-transparent bg-[#8bd80b] font-semibold text-[#11130c] hover:bg-[#a8f133]"
+            onClick={loadCampaigns}
+            variant="outline"
+          >
             <RefreshCw className="mr-2 h-4 w-4" />
             Refresh
           </Button>
@@ -262,7 +266,7 @@ function CampaignTable({
                 {campaigns.map((campaign) => (
                   <TableRow key={campaign.id}>
                     <TableCell>
-                      <Link className="font-semibold text-slate-950 hover:text-indigo-700" href={`/access-review/${campaign.id}`}>
+                      <Link className="font-semibold text-slate-950 hover:text-[#2f4700]" href={`/access-review/${campaign.id}`}>
                         {campaign.name}
                       </Link>
                       <p className="mt-1 text-xs text-slate-500">{campaign.scope_type}{campaign.scope_value ? ` - ${campaign.scope_value}` : ""}</p>

@@ -11,6 +11,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app import crud, graph_client
+from app.config import settings
 from app.models import AccessRequest, AccessReviewAssignment, AccessReviewCampaign, AccessReviewItem
 from app.schemas.access_review import (
     AccessReviewAssignmentDetail,
@@ -483,6 +484,9 @@ def delete_draft_campaign(db: Session, campaign: AccessReviewCampaign, actor: Ac
 
 
 def seed_demo_campaign(db: Session, actor: AccessReviewActor) -> AccessReviewCampaign:
+    if not settings.demo_mode:
+        raise HTTPException(status_code=403, detail="Access review demo data is only available when DEMO_MODE=true.")
+
     existing = (
         db.query(AccessReviewCampaign)
         .filter(AccessReviewCampaign.name == "Q2 2026 Access Recertification")
@@ -517,12 +521,12 @@ def seed_demo_campaign(db: Session, actor: AccessReviewActor) -> AccessReviewCam
     db.flush()
 
     demo_rows = [
-        ("Nazish.Baliyan@inceptionai.ai", "Nazish Baliyan", "Zoom-Prod", "Assigned License", "revoke", "Duplicate Zoom access appears review-worthy.", "revoke"),
-        ("Nazish.Baliyan@inceptionai.ai", "Nazish Baliyan", "Jira Cloud", "App Role Assignment", "keep", "Project tooling aligns with active research workflows.", "keep"),
-        ("Nazish.Baliyan@inceptionai.ai", "Nazish Baliyan", "Global Admin Lab", "Privileged", "escalate", "Privileged lab access needs secondary approval.", None),
-        ("Kapil.Kavitha@inceptionai.ai", "Kapil Rajesh Kavitha", "CampusNexus Cloud SSO", "Group Membership", "keep", "Student-system access has no stale signal.", None),
-        ("Kapil.Kavitha@inceptionai.ai", "Kapil Rajesh Kavitha", "Slack-Production", "Direct Group", "keep", "Collaboration access is common for this profile.", None),
-        ("Swapnil.Mane@inceptionai.ai", "Swapnil Shankar Mane", "Oracle eService Integration", "App Role Assignment", "escalate", "Integration access is sensitive and should be manually checked.", None),
+        ("Nazish.Baliyan@example.com", "Nazish Baliyan", "Zoom-Prod", "Assigned License", "revoke", "Duplicate Zoom access appears review-worthy.", "revoke"),
+        ("Nazish.Baliyan@example.com", "Nazish Baliyan", "Jira Cloud", "App Role Assignment", "keep", "Project tooling aligns with active research workflows.", "keep"),
+        ("Nazish.Baliyan@example.com", "Nazish Baliyan", "Global Admin Lab", "Privileged", "escalate", "Privileged lab access needs secondary approval.", None),
+        ("Kapil.Kavitha@example.com", "Kapil Rajesh Kavitha", "CampusNexus Cloud SSO", "Group Membership", "keep", "Student-system access has no stale signal.", None),
+        ("Kapil.Kavitha@example.com", "Kapil Rajesh Kavitha", "Slack-Production", "Direct Group", "keep", "Collaboration access is common for this profile.", None),
+        ("Swapnil.Mane@example.com", "Swapnil Shankar Mane", "Oracle eService Integration", "App Role Assignment", "escalate", "Integration access is sensitive and should be manually checked.", None),
     ]
     for email, name, app, level, suggestion, reason, decision in demo_rows:
         db.add(

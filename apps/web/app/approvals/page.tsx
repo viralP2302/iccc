@@ -155,7 +155,7 @@ function ApprovalsContent() {
                   key={item.id}
                   className={
                     item.caseNumber === linkedCaseNumber
-                      ? "border-indigo-300 bg-indigo-50/50 shadow-sm ring-1 ring-indigo-200"
+                      ? "border-[#a9d64b] bg-[#effad8]/50 shadow-sm ring-1 ring-[#bfe56f]"
                       : undefined
                   }
                 >
@@ -169,7 +169,7 @@ function ApprovalsContent() {
                           <p className="font-semibold text-slate-900">{item.employee}</p>
                           <StatusBadge status={item.status} />
                           {item.caseNumber === linkedCaseNumber ? (
-                            <span className="rounded-full border border-indigo-200 bg-white px-2 py-0.5 text-xs font-medium text-indigo-700">
+                            <span className="rounded-full border border-[#bfe56f] bg-white px-2 py-0.5 text-xs font-medium text-[#2f4700]">
                               Opened from Teams{linkedAction ? ` - ${linkedAction}` : ""}
                             </span>
                           ) : null}

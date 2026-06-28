@@ -1100,7 +1100,11 @@ export default function AssistantPage() {
                 <Button variant="outline" onClick={() => router.push(`/remove-access?email=${encodeURIComponent(graphUser.email)}`)}>
                   Remove Access
                 </Button>
-                <Button variant="ghost" onClick={() => void loadUserContext(graphUser.email)}>
+                <Button
+                  className="border-transparent bg-[#8bd80b] font-semibold text-[#11130c] hover:bg-[#a8f133]"
+                  onClick={() => void loadUserContext(graphUser.email)}
+                  variant="ghost"
+                >
                   Refresh Context
                 </Button>
               </div>
@@ -1235,7 +1239,7 @@ export default function AssistantPage() {
           </div>
         ) : (
           <div className="flex min-h-[420px] flex-col items-center justify-center rounded-[26px] border border-dashed border-slate-200 bg-slate-50/65 px-6 text-center">
-            <div className="rounded-full bg-indigo-50 p-3 text-indigo-600 ring-1 ring-indigo-100">
+            <div className="rounded-full bg-[#effad8] p-3 text-[#5f9200] ring-1 ring-[#d4ec9d]">
               <Bot className="h-6 w-6" />
             </div>
             <p className="mt-4 text-xl font-semibold text-slate-900">No user selected</p>
@@ -1330,10 +1334,10 @@ export default function AssistantPage() {
                         </div>
                         <div className="flex w-full max-w-[95%] gap-3 sm:max-w-[90%]">
                           <div className="flex w-11 shrink-0 flex-col items-center pt-1.5">
-                            <div className="rounded-2xl bg-indigo-50 p-2.5 text-indigo-600 ring-1 ring-indigo-100 shadow-sm">
+                            <div className="rounded-2xl bg-[#effad8] p-2.5 text-[#5f9200] ring-1 ring-[#d4ec9d] shadow-sm">
                               <Bot className="h-4 w-4" />
                             </div>
-                            <div className="mt-3 flex-1 w-px rounded-full bg-gradient-to-b from-indigo-100 via-slate-100 to-transparent" />
+                            <div className="mt-3 flex-1 w-px rounded-full bg-gradient-to-b from-[#d4ec9d] via-slate-100 to-transparent" />
                           </div>
                           <div className="min-w-0 flex-1 space-y-3">
                             {(() => {
@@ -1380,12 +1384,12 @@ export default function AssistantPage() {
                               );
                             })()}
                             {message.envelope?.clarification_questions?.length ? (
-                              <div className="rounded-[22px] border border-indigo-100 bg-indigo-50/65 px-4 py-3">
+                              <div className="rounded-[22px] border border-[#d4ec9d] bg-[#effad8]/70 px-4 py-3">
                                 <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Clarify these points</p>
                                 <div className="mt-3 space-y-2">
                                   {message.envelope.clarification_questions.map((question, index) => (
                                     <div key={`${message.id}-clarify-${index}`} className="flex items-start gap-2 text-sm text-slate-700">
-                                      <span className="mt-[2px] inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white text-[11px] font-semibold text-indigo-700 shadow-sm">
+                                      <span className="mt-[2px] inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white text-[11px] font-semibold text-[#2f4700] shadow-sm">
                                         {index + 1}
                                       </span>
                                       <p>{question}</p>
@@ -1438,7 +1442,7 @@ export default function AssistantPage() {
                       </>
                     ) : (
                       <>
-                        <div className="max-w-[72%] rounded-[22px] bg-indigo-600 px-4 py-3 text-sm font-medium leading-6 text-white shadow-[0_18px_36px_-28px_rgba(79,70,229,0.6)] sm:max-w-[62%]">
+                        <div className="max-w-[72%] rounded-[22px] bg-[#1b1b1a] px-4 py-3 text-sm font-medium leading-6 text-white shadow-[0_18px_36px_-28px_rgba(27,27,26,0.5)] sm:max-w-[62%]">
                           {message.content}
                         </div>
                       </>
@@ -1459,7 +1463,7 @@ export default function AssistantPage() {
                   <div className="flex flex-col items-start gap-2">
                     <div className="px-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Assistant</div>
                     <div className="flex items-center gap-3 rounded-[24px] border border-gray-200 bg-white px-4 py-3 shadow-sm">
-                      <LoaderCircle className="h-4 w-4 animate-spin text-indigo-600" />
+                      <LoaderCircle className="h-4 w-4 animate-spin text-[#5f9200]" />
                       <div className="flex items-center gap-1.5">
                         <span className="h-2 w-2 rounded-full bg-slate-300" />
                         <span className="h-2 w-2 rounded-full bg-slate-300" />
@@ -1487,7 +1491,7 @@ export default function AssistantPage() {
                     {promptSuggestions.map((chip) => (
                       <button
                         key={chip}
-                        className="rounded-full border border-gray-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+                        className="rounded-full border border-gray-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-600 transition hover:border-[#bfe56f] hover:bg-[#effad8] hover:text-[#2f4700]"
                         onClick={() => void sendMessage(chip)}
                         type="button"
                       >
@@ -1514,7 +1518,7 @@ export default function AssistantPage() {
                       }
                     }}
                   />
-                  <Button className="h-12 min-w-20 rounded-[22px] px-5 shadow-[0_14px_30px_-20px_rgba(79,70,229,0.65)]" disabled={loading} onClick={() => void sendMessage(input)}>
+                  <Button className="h-12 min-w-20 rounded-[22px] px-5 shadow-[0_14px_30px_-20px_rgba(27,27,26,0.55)]" disabled={loading} onClick={() => void sendMessage(input)}>
                     Send
                   </Button>
                   </div>
@@ -1583,11 +1587,11 @@ function SessionPicker({
                 className={cn(
                   "group relative rounded-2xl border px-3 py-2.5 transition-all duration-200 motion-reduce:transition-none",
                   isActive
-                    ? "border-indigo-200 bg-indigo-50/70 shadow-sm"
-                    : "border-gray-200/90 bg-white/80 hover:border-indigo-100 hover:bg-slate-50",
+                    ? "border-[#bfe56f] bg-[#effad8]/70 shadow-sm"
+                    : "border-gray-200/90 bg-white/80 hover:border-[#d4ec9d] hover:bg-slate-50",
                 )}
               >
-                {isActive ? <span className="absolute inset-y-3 left-0 w-1 rounded-r-full bg-indigo-600" /> : null}
+                {isActive ? <span className="absolute inset-y-3 left-0 w-1 rounded-r-full bg-[#1b1b1a]" /> : null}
                 <div className="flex items-start gap-3">
                   <button
                     className="min-w-0 flex-1 text-left"
@@ -1608,7 +1612,7 @@ function SessionPicker({
                     </div>
                   </button>
                   <div className="flex items-center gap-1">
-                    {isActive ? <Check className="h-4 w-4 text-indigo-600" /> : null}
+                    {isActive ? <Check className="h-4 w-4 text-[#5f9200]" /> : null}
                     <button
                       aria-label="Delete session"
                       className="rounded-full border border-transparent p-1.5 text-slate-400 transition hover:border-rose-100 hover:bg-rose-50 hover:text-rose-600 md:opacity-0 md:group-hover:opacity-100"

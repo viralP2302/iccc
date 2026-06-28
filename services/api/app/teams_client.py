@@ -251,6 +251,81 @@ def _dashboard_url() -> str:
     return (settings.dashboard_url or settings.next_public_app_url or "http://localhost:3000").rstrip("/")
 
 
+def send_approval_email_notification(
+    *,
+    recipient_email: str,
+    case_number: str,
+    case: AccessRequest,
+    apps: list[str] | None = None,
+    action_type: str = "access",
+    justification: str = "",
+    jira_url: str = "",
+) -> tuple[bool, str]:
+    if not settings.approval_emails_enabled:
+        return (False, "Approval email notifications are disabled.")
+
+    sender = settings.approval_email_sender or settings.graph_user_email or settings.default_operator_email
+    if not sender:
+        return (False, "Approval email sender is not configured.")
+
+    try:
+        token = get_token()
+    except Exception as exc:  # pragma: no cover - external integration safety
+        return (False, f"Approval email auth failed: {exc}")
+
+    base_url = _dashboard_url()
+    approvals_url = f"{base_url}/approvals?{urlencode({'case': case_number})}"
+    case_url = f"{base_url}/cases/{case_number}"
+    access_items = [item for item in (apps or []) if item]
+    if not access_items and case.application:
+        access_items = [item.strip() for item in case.application.split(",") if item.strip()]
+    access_html = "".join(f"<li>{escape(item)}</li>" for item in access_items[:20])
+    if len(access_items) > 20:
+        access_html += f"<li>+{len(access_items) - 20} more</li>"
+    jira_link = ""
+    if jira_url or case.jira_ticket_url:
+        escaped_jira_url = escape(jira_url or case.jira_ticket_url or "", quote=True)
+        jira_link = f' | <a href="{escaped_jira_url}">Open Jira ticket</a>'
+
+    html = (
+        f"<p>Hello,</p>"
+        f"<p>An IAM approval request is assigned to you.</p>"
+        f"<ul>"
+        f"<li><strong>Case:</strong> {escape(case_number)}</li>"
+        f"<li><strong>Request type:</strong> {escape(action_type.replace('_', ' '))}</li>"
+        f"<li><strong>Employee:</strong> {escape(case.employee_name)} ({escape(case.employee_email)})</li>"
+        f"<li><strong>Requested by:</strong> {escape(case.requested_by_name)} ({escape(case.requested_by_email)})</li>"
+        f"<li><strong>Priority:</strong> {escape(case.priority.capitalize())}</li>"
+        f"</ul>"
+        f"{f'<p><strong>Selected access:</strong></p><ul>{access_html}</ul>' if access_html else ''}"
+        f"<p><strong>Justification:</strong><br />{escape(justification or case.business_justification or 'Not provided')}</p>"
+        f"<p><a href=\"{escape(approvals_url, quote=True)}\">Open approval</a> | "
+        f"<a href=\"{escape(case_url, quote=True)}\">Open IAM case</a>"
+        f"{jira_link}</p>"
+    )
+
+    payload = {
+        "message": {
+            "subject": f"Approval requested - {case_number}",
+            "body": {"contentType": "HTML", "content": html},
+            "toRecipients": [{"emailAddress": {"address": recipient_email}}],
+        },
+        "saveToSentItems": "true",
+    }
+
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            response = client.post(
+                f"{GRAPH_BASE_URL}/users/{sender}/sendMail",
+                headers=_graph_headers(token),
+                json=payload,
+            )
+            response.raise_for_status()
+        return (True, "Approval email sent.")
+    except Exception as exc:  # pragma: no cover - external integration safety
+        return (False, f"Approval email failed: {exc}")
+
+
 def _build_approval_card(
     *,
     case_number: str,

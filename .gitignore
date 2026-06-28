@@ -34,6 +34,16 @@ docs/*handover*
 docs/PRICING_CATALOG_DEMO_ESTIMATES.csv
 docs/iam-orchestrator-implementation-summary.*
 
+# Local Azure probes & smoke output dumps — may contain real tenant IDs,
+# subscription names and spend data. Never commit to a shared repo.
+azure-cost-output.txt
+azure-multi-cost-output.txt
+smoke-output.txt
+azure_cost_smoke_test.py
+azure_multi_cost_smoke_test.py
+smoke_test.py
+services/api/azure_scope_probe.py
+
 .DS_Store
 Thumbs.db
 .idea/

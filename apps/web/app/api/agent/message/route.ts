@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const IAM_SECRET = process.env.IAM_SKILL_SECRET || "iam-secret-2026-inception";
+function requireEnv(name: string) {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(`${name} is required`);
+  }
+  return value;
+}
 
 function candidateApiBases() {
   const values = [
@@ -25,6 +31,7 @@ function candidateApiBases() {
 }
 
 export async function POST(request: NextRequest) {
+  const iamSecret = requireEnv("IAM_SKILL_SECRET");
   const body = await request.json();
   let lastError: { status?: number; message: string } | null = null;
 
@@ -34,7 +41,7 @@ export async function POST(request: NextRequest) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-IAM-Secret": IAM_SECRET,
+          "X-IAM-Secret": iamSecret,
         },
         body: JSON.stringify(body),
         cache: "no-store",

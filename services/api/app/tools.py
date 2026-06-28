@@ -797,10 +797,13 @@ def call_mcp_tool(name: str, tool_input: dict[str, Any], db: Session) -> dict[st
     if name == "notify":
         return notify_tool_logic(db, ToolNotifyRequestV2.model_validate(tool_input)).model_dump()
     if name == "soc-list-alerts":
+        analyst_email = str(tool_input.get("analyst_email") or settings.default_operator_email or "")
+        if not analyst_email:
+            raise HTTPException(status_code=400, detail="Analyst email is not configured. Set DEFAULT_OPERATOR_EMAIL until SSO is enabled.")
         actor = SocActor(
-            email=str(tool_input.get("analyst_email") or "openclaw@soc.local"),
+            email=analyst_email,
             role="security_analyst",
-            tenant_id=str(tool_input.get("tenant_id") or "inceptionai.ai"),
+            tenant_id=str(tool_input.get("tenant_id") or settings.default_tenant_id),
         )
         rows, total = soc_list_alerts(
             db,
@@ -825,18 +828,24 @@ def call_mcp_tool(name: str, tool_input: dict[str, Any], db: Session) -> dict[st
             ],
         }
     if name == "soc-similar-alerts":
+        analyst_email = str(tool_input.get("analyst_email") or settings.default_operator_email or "")
+        if not analyst_email:
+            raise HTTPException(status_code=400, detail="Analyst email is not configured. Set DEFAULT_OPERATOR_EMAIL until SSO is enabled.")
         actor = SocActor(
-            email=str(tool_input.get("analyst_email") or "openclaw@soc.local"),
+            email=analyst_email,
             role="security_analyst",
-            tenant_id=str(tool_input.get("tenant_id") or "inceptionai.ai"),
+            tenant_id=str(tool_input.get("tenant_id") or settings.default_tenant_id),
         )
         alert = soc_get_alert_or_404(db, actor, UUID(str(tool_input.get("alert_id"))))
         return {"success": True, "similar_alerts": [item.model_dump(mode="json") for item in soc_similar_alerts(db, actor, alert)]}
     if name == "soc-record-decision":
+        analyst_email = str(tool_input.get("analyst_email") or settings.default_operator_email or "")
+        if not analyst_email:
+            raise HTTPException(status_code=400, detail="Analyst email is not configured. Set DEFAULT_OPERATOR_EMAIL until SSO is enabled.")
         actor = SocActor(
-            email=str(tool_input.get("analyst_email") or "openclaw@soc.local"),
+            email=analyst_email,
             role="security_analyst",
-            tenant_id=str(tool_input.get("tenant_id") or "inceptionai.ai"),
+            tenant_id=str(tool_input.get("tenant_id") or settings.default_tenant_id),
         )
         triage_run_id = UUID(str(tool_input["triage_run_id"])) if tool_input.get("triage_run_id") else None
         alert = soc_get_alert_or_404(db, actor, UUID(str(tool_input.get("alert_id"))))

@@ -25,6 +25,7 @@ import {
   formatRelativeTime,
   type AccessTemplateInsight,
   type CaseRecord,
+  type GraphManagerResult,
   type GraphUserResult,
   type LicenceInfo,
   type SuggestionItem,
@@ -41,6 +42,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { ManagerRoutingPanel } from "@/components/manager-routing-panel";
+import { DEFAULT_UPN_DOMAIN } from "@/lib/runtime-config";
 import { DEFAULT_OPERATOR_EMAIL, DEFAULT_OPERATOR_NAME } from "@/lib/runtime-config";
 import { cn } from "@/lib/utils";
 
@@ -173,7 +176,7 @@ function slugifyName(value: string) {
 function buildUpnPreview(payload: WorkflowPayload) {
   const source = payload.full_name || payload.employee_name || "";
   const slug = slugifyName(source);
-  return slug ? `${slug}@inceptionai.ai` : "name@inceptionai.ai";
+  return slug ? `${slug}@${DEFAULT_UPN_DOMAIN}` : `name@${DEFAULT_UPN_DOMAIN}`;
 }
 
 function summarizeSelection(items: string[], previewCount = 5) {
@@ -718,6 +721,14 @@ export function WorkflowWorkspace({ workflowType }: { workflowType: WorkflowType
       requested_access: workflowType === "onboarding" ? normalizedSelectedAccess : nextPayload.requested_access,
       revocation_items: workflowType === "offboarding" ? normalizedSelectedAccess : nextPayload.revocation_items,
     };
+    const selectedApproverEmail =
+      normalizedPayload.manager?.email ||
+      normalizedPayload.manager_email ||
+      (workflowType === "offboarding" ? normalizedPayload.handover_email : "");
+    const selectedApproverName =
+      normalizedPayload.manager?.display_name ||
+      normalizedPayload.manager_name ||
+      (workflowType === "offboarding" ? normalizedPayload.handover_name : "");
 
     setSaveState("saving");
     setSaveError(null);
@@ -735,6 +746,8 @@ export function WorkflowWorkspace({ workflowType }: { workflowType: WorkflowType
           employee_job_title: identity.jobTitle,
           requested_by_email: OPERATOR_EMAIL,
           requested_by_name: OPERATOR_NAME,
+          assigned_to_email: selectedApproverEmail || undefined,
+          assigned_to_name: selectedApproverName || undefined,
           priority: workflowType === "offboarding" ? "critical" : "medium",
         });
         setDraftCase(created);
@@ -750,6 +763,8 @@ export function WorkflowWorkspace({ workflowType }: { workflowType: WorkflowType
         employee_name: identity.employeeName,
         employee_department: identity.department,
         employee_job_title: identity.jobTitle,
+        assigned_to_email: selectedApproverEmail || null,
+        assigned_to_name: selectedApproverName || null,
         priority: overrides?.priority || draftCase.priority,
       });
       setDraftCase(updated);
@@ -1217,12 +1232,12 @@ export function WorkflowWorkspace({ workflowType }: { workflowType: WorkflowType
               <CompactMetricTile label="Monthly cost" value={formatCurrency(monthlyCost)} detail="Estimated recurring" />
             </div>
             {templateInsight ? (
-              <div className="rounded-2xl border border-indigo-200 bg-indigo-50 p-4">
-                <div className="flex items-center gap-2 text-indigo-900">
+              <div className="rounded-2xl border border-[#bfe56f] bg-[#effad8] p-4">
+                <div className="flex items-center gap-2 text-[#1f2f00]">
                   <Sparkles className="h-4 w-4" />
                   <p className="text-sm font-semibold">Access insight loaded</p>
                 </div>
-                <p className="mt-2 text-sm text-indigo-800">
+                <p className="mt-2 text-sm text-[#2f4700]">
                   {templateInsight.role} Â· {templateInsight.department} Â· {templateInsight.business_unit}
                 </p>
               </div>
@@ -1272,6 +1287,16 @@ export function WorkflowWorkspace({ workflowType }: { workflowType: WorkflowType
       </div>
     );
   };
+
+  const selectedApproverForPanel: GraphManagerResult | null = payload.manager_email
+    ? {
+        success: true,
+        display_name: payload.manager_name || payload.manager_email,
+        email: payload.manager_email,
+        job_title: null,
+        error: null,
+      }
+    : null;
 
   if (bootstrapping) {
     return (
@@ -1368,7 +1393,7 @@ export function WorkflowWorkspace({ workflowType }: { workflowType: WorkflowType
                       return (
                         <button
                           key={caseItem.case_number}
-                          className="rounded-[24px] border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:border-indigo-200 hover:bg-indigo-50"
+                          className="rounded-[24px] border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:border-[#bfe56f] hover:bg-[#effad8]"
                           onClick={() => hydrateFromCase(caseItem)}
                           type="button"
                         >
@@ -1496,7 +1521,7 @@ export function WorkflowWorkspace({ workflowType }: { workflowType: WorkflowType
                   className={cn(
                     "rounded-2xl border px-4 py-4 text-left transition",
                     active
-                      ? "border-indigo-200 bg-indigo-50 shadow-sm"
+                      ? "border-[#bfe56f] bg-[#effad8] shadow-sm"
                       : completed
                         ? "border-emerald-200 bg-emerald-50"
                         : "border-gray-200 bg-white hover:border-slate-300",
@@ -1694,8 +1719,8 @@ export function WorkflowWorkspace({ workflowType }: { workflowType: WorkflowType
                 <CompactInfoRow label="Join date" value={payload.start_date || "Not set"} />
                 {templateInsightLoading ? <InlineLoading text="Loading role-based access template..." /> : null}
                 {templateInsight ? (
-                  <div className="rounded-[24px] border border-indigo-200 bg-indigo-50 p-4">
-                    <div className="flex items-center gap-2 text-indigo-900">
+                  <div className="rounded-[24px] border border-[#bfe56f] bg-[#effad8] p-4">
+                    <div className="flex items-center gap-2 text-[#1f2f00]">
                       <Sparkles className="h-4 w-4" />
                       <p className="font-semibold">Access insight suggestion</p>
                     </div>
@@ -1704,10 +1729,10 @@ export function WorkflowWorkspace({ workflowType }: { workflowType: WorkflowType
                       <Badge variant="blue">{templateInsight.department}</Badge>
                       <Badge variant="gray">{templateInsight.business_unit}</Badge>
                     </div>
-                    <p className="mt-3 text-sm text-indigo-900">
+                    <p className="mt-3 text-sm text-[#1f2f00]">
                       {templateInsight.license_apps.length} licence defaults Â· {templateInsight.additional_access.length} additional access suggestions
                     </p>
-                    {templateInsight.notes ? <p className="mt-2 text-sm text-indigo-800">{templateInsight.notes}</p> : null}
+                    {templateInsight.notes ? <p className="mt-2 text-sm text-[#2f4700]">{templateInsight.notes}</p> : null}
                     <div className="mt-4 flex flex-wrap gap-3">
                       <Button className="rounded-xl" onClick={() => void applyTemplateInsight()} type="button">
                         Apply these suggestions
@@ -1769,7 +1794,7 @@ export function WorkflowWorkspace({ workflowType }: { workflowType: WorkflowType
                     <EmptyInset text="Search for a similar employee to copy their current entitlements." />
                   )}
                   {copySourceEntitlements ? (
-                    <div className="rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-800">
+                    <div className="rounded-2xl border border-[#bfe56f] bg-[#effad8] px-4 py-3 text-sm text-[#2f4700]">
                       Copied {copySourceEntitlements.applications.length} apps and {copySourceEntitlements.licenses.length} licences from {payload.copied_from_name}.
                     </div>
                   ) : null}
@@ -1856,9 +1881,9 @@ export function WorkflowWorkspace({ workflowType }: { workflowType: WorkflowType
                 {Object.values(licenceInfo)
                   .filter((item) => selectedAccess.includes(item.name) && item.includes.length)
                   .map((item) => (
-                    <div key={item.name} className="rounded-2xl border border-indigo-100 bg-indigo-50 px-4 py-3">
-                      <p className="font-semibold text-indigo-900">{item.name} includes</p>
-                      <p className="mt-2 text-sm text-indigo-800">{item.includes.join(", ")}</p>
+                    <div key={item.name} className="rounded-2xl border border-[#d4ec9d] bg-[#effad8] px-4 py-3">
+                      <p className="font-semibold text-[#1f2f00]">{item.name} includes</p>
+                      <p className="mt-2 text-sm text-[#2f4700]">{item.includes.join(", ")}</p>
                     </div>
                   ))}
               </FieldCard>
@@ -1991,6 +2016,17 @@ export function WorkflowWorkspace({ workflowType }: { workflowType: WorkflowType
                 <SummaryLine label="Selected revocations" value={`${selectedAccess.length} items`} />
                 <SummaryLine label="Target SLA" value="4 hours" />
                 <SummaryLine label="Checklist status" value={summarizeChecklist(payload)} />
+
+                <ManagerRoutingPanel
+                  error={selectedApproverForPanel ? null : "Select an approver manually for this offboarding request."}
+                  loading={managerLoading}
+                  manager={selectedApproverForPanel}
+                  onQueryChange={setManagerQuery}
+                  onSearch={() => void searchManagers()}
+                  onSelect={(person) => void confirmManager(person)}
+                  query={managerQuery}
+                  results={managerResults}
+                />
 
                 <FieldLabel label="Supporting document" fromDocument={Boolean(documentExtraction?.success)} />
                 <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-sm text-slate-600">
@@ -2188,13 +2224,13 @@ function ChooserCard({
 }) {
   return (
     <button
-      className="rounded-[24px] border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:border-indigo-200 hover:bg-indigo-50"
+      className="rounded-[24px] border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:border-[#bfe56f] hover:bg-[#effad8]"
       onClick={onClick}
       type="button"
     >
       <p className="text-lg font-semibold text-slate-900">{title}</p>
       <p className="mt-2 text-sm text-slate-500">{description}</p>
-      <div className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-indigo-700">
+      <div className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-[#2f4700]">
         {actionLabel}
         <ChevronRight className="h-4 w-4" />
       </div>
@@ -2361,7 +2397,7 @@ function WarningStack({
 function InlineLoading({ text }: { text: string }) {
   return (
     <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500">
-      <LoaderCircle className="h-4 w-4 animate-spin text-indigo-600" />
+      <LoaderCircle className="h-4 w-4 animate-spin text-[#5f9200]" />
       {text}
     </div>
   );
@@ -2388,7 +2424,7 @@ function ChipRow({ items, onSelect }: { items: string[]; onSelect: (value: strin
       {items.map((item) => (
         <button
           key={item}
-          className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
+          className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-600 transition hover:border-[#bfe56f] hover:bg-[#effad8] hover:text-[#2f4700]"
           onClick={() => onSelect(item)}
           type="button"
         >

@@ -80,61 +80,61 @@ function buildDemoLogs(): AuditTimelineLog[] {
       id: "1",
       timestamp: new Date(now - 3_600_000).toISOString(),
       action_type: "case_approved",
-      actor: "demo.manager@inceptionai.ai",
-      target_user: "demo.user1@inceptionai.ai",
+      actor: "demo.manager@example.com",
+      target_user: "demo.user1@example.com",
       resource: "GitHub",
       case_number: "CASE-001",
       risk_level: "low",
       status: "success",
-      details: "Access to GitHub approved for nazish@inceptionai.ai",
+      details: "Access to GitHub approved for nazish@example.com",
     },
     {
       id: "2",
       timestamp: new Date(now - 7_200_000).toISOString(),
       action_type: "access_granted",
       actor: "System",
-      target_user: "demo.user2@inceptionai.ai",
+      target_user: "demo.user2@example.com",
       resource: "Microsoft Teams",
       case_number: "CASE-002",
       risk_level: "low",
       status: "success",
-      details: "Microsoft Teams access provisioned for ahmed@inceptionai.ai",
+      details: "Microsoft Teams access provisioned for ahmed@example.com",
     },
     {
       id: "3",
       timestamp: new Date(now - 86_400_000).toISOString(),
       action_type: "case_rejected",
-      actor: "demo.manager@inceptionai.ai",
-      target_user: "demo.user3@inceptionai.ai",
+      actor: "demo.manager@example.com",
+      target_user: "demo.user3@example.com",
       resource: "Azure DevOps",
       case_number: "CASE-003",
       risk_level: "high",
       status: "failed",
-      details: "Access to Azure DevOps rejected for sara@inceptionai.ai - policy violation",
+      details: "Access to Azure DevOps rejected for sara@example.com - policy violation",
     },
     {
       id: "4",
       timestamp: new Date(now - 90_000_000).toISOString(),
       action_type: "case_created",
-      actor: "demo.manager@inceptionai.ai",
-      target_user: "demo.user4@inceptionai.ai",
+      actor: "demo.manager@example.com",
+      target_user: "demo.user4@example.com",
       resource: "Salesforce",
       case_number: "CASE-004",
       risk_level: "medium",
       status: "pending",
-      details: "New access request created for khalid@inceptionai.ai - Salesforce",
+      details: "New access request created for khalid@example.com - Salesforce",
     },
     {
       id: "5",
       timestamp: new Date(now - 172_800_000).toISOString(),
       action_type: "access_removed",
-      actor: "demo.manager@inceptionai.ai",
-      target_user: "demo.user5@inceptionai.ai",
+      actor: "demo.manager@example.com",
+      target_user: "demo.user5@example.com",
       resource: "Adobe Creative Cloud",
       case_number: "CASE-005",
       risk_level: "low",
       status: "success",
-      details: "Adobe Creative Cloud access removed for fatima@inceptionai.ai - license reclaimed",
+      details: "Adobe Creative Cloud access removed for fatima@example.com - license reclaimed",
     },
   ];
 }
@@ -151,7 +151,7 @@ function actionMeta(actionType: AuditActionType) {
       return { label: "Rejected", icon: XCircle, badge: "red" as const, dot: "bg-rose-500" };
     case "case_created":
     default:
-      return { label: "Case Created", icon: FolderOpen, badge: "indigo" as const, dot: "bg-indigo-500" };
+      return { label: "Case Created", icon: FolderOpen, badge: "indigo" as const, dot: "bg-[#8bd80b]" };
   }
 }
 
@@ -526,7 +526,7 @@ export default function AuditPage() {
                       return (
                         <div className="relative" key={log.id}>
                           <span className={cn("absolute -left-[33px] top-5 h-4 w-4 rounded-full border-4 border-white", meta.dot)} />
-                          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm transition-colors hover:border-indigo-100 hover:bg-slate-50/70">
+                          <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm transition-colors hover:border-[#d4ec9d] hover:bg-slate-50/70">
                             <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-2">

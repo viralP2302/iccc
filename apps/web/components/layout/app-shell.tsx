@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import {
   BadgeMinus,
   BadgePlus,
@@ -23,7 +24,7 @@ import {
 } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { BrandMark } from "@/components/layout/brand-mark";
+import { BrandMark, InceptionWordmark } from "@/components/layout/brand-mark";
 import { api, type NotificationItem } from "@/lib/api";
 import { DEFAULT_OPERATOR_EMAIL, DEFAULT_OPERATOR_NAME } from "@/lib/runtime-config";
 import { cn } from "@/lib/utils";
@@ -74,7 +75,7 @@ function getPageTitle(pathname: string) {
   if (pathname === "/assistant") return "AI Assistant";
   if (pathname === "/soc-triage") return "SOC Triage";
   if (pathname.startsWith("/access-review")) return "Access Reviews";
-  return "Inception Access Hub";
+  return "ICCC";
 }
 
 function formatRelativeTime(value: string) {
@@ -91,6 +92,12 @@ function formatRelativeTime(value: string) {
   return formatter.format(Math.round(deltaSeconds / 86400), "day");
 }
 
+const TopbarActionsContext = createContext<((actions: ReactNode | null) => void) | null>(null);
+
+export function useAppShellTopbarActions() {
+  return useContext(TopbarActionsContext);
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [shellCollapsed, setShellCollapsed] = useState(false);
@@ -98,6 +105,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [lastSeenAt, setLastSeenAt] = useState<string | null>(null);
+  const [topbarActions, setTopbarActions] = useState<ReactNode | null>(null);
   const notificationsRef = useRef<HTMLDivElement | null>(null);
 
   const loadNotifications = useCallback(async (showLoader: boolean) => {
@@ -212,39 +220,46 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [lastSeenAt, notifications]);
 
   return (
-    <div className="relative min-h-screen overflow-hidden bg-transparent text-slate-900">
+    <TopbarActionsContext.Provider value={setTopbarActions}>
+    <div className="relative min-h-screen overflow-hidden bg-transparent text-stone-950">
       <div className="pointer-events-none fixed inset-0 -z-10">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,_rgba(255,225,206,0.95),_transparent_35%),radial-gradient(circle_at_top_right,_rgba(255,193,199,0.88),_transparent_34%),radial-gradient(circle_at_bottom_left,_rgba(225,168,232,0.72),_transparent_28%),linear-gradient(180deg,_#fff8f4_0%,_#ffe7ee_40%,_#f5e5ff_100%)]" />
-        <div className="absolute -left-40 top-[-12rem] h-[34rem] w-[34rem] rounded-full border border-white/70 bg-white/45 blur-[1px]" />
-        <div className="absolute right-[-10rem] top-[6rem] h-[30rem] w-[30rem] rounded-full border border-white/60 bg-white/25 blur-sm" />
-        <div className="absolute bottom-[-12rem] left-[-6rem] h-[26rem] w-[44rem] rounded-[50%] border border-white/55 bg-[linear-gradient(135deg,rgba(239,112,164,0.30),rgba(186,132,255,0.24))] blur-[2px]" />
+        <div className="absolute inset-0 bg-[#f3f0e9]" />
+        <div className="absolute inset-y-0 right-0 w-[58vw] bg-[url('/brand/inception42-background.jpg')] bg-cover bg-right opacity-[0.055]" />
+        <div className="absolute inset-0 bg-[linear-gradient(90deg,#f3f0e9_0%,rgba(243,240,233,0.94)_44%,rgba(243,240,233,0.72)_100%)]" />
       </div>
 
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 hidden flex-col border-r border-white/45 bg-white/62 backdrop-blur-xl transition-[width] duration-300 lg:flex",
+          "fixed inset-y-0 left-0 hidden flex-col border-r border-white/10 bg-[#1b1b1a] text-white shadow-[18px_0_48px_-42px_rgba(0,0,0,0.9)] transition-[width] duration-300 lg:flex",
           shellCollapsed ? "w-24" : "w-72",
         )}
       >
         <div
           className={cn(
-            "border-b border-white/60 py-5",
+            "border-b border-white/10 py-5",
             shellCollapsed ? "px-3" : "px-6",
           )}
         >
-          <div className={cn("flex items-center", shellCollapsed ? "flex-col gap-3" : "gap-4")}>
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#171717] shadow-[0_12px_30px_rgba(17,17,17,0.16)]">
-              <BrandMark className="h-8 w-8" variant="mono-light" />
-            </div>
+          <div className={cn(shellCollapsed ? "flex flex-col items-center gap-3" : "space-y-4")}>
+            {shellCollapsed ? (
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/8 shadow-[0_12px_30px_rgba(0,0,0,0.20)] ring-1 ring-white/12">
+                <BrandMark className="h-8 w-8" variant="mono-light" />
+              </div>
+            ) : (
+              <InceptionWordmark className="w-full" />
+            )}
             {shellCollapsed ? null : (
-              <div className="min-w-0 flex-1">
-                <p className="text-base font-semibold tracking-[0.01em] text-slate-950">Inception Access Hub</p>
-                <p className="text-xs text-slate-500">Identity Governance Console</p>
+              <div className="rounded-2xl border border-[#8BD80B]/20 bg-[#8BD80B]/8 px-4 py-3">
+                <p className="text-lg font-semibold tracking-[0.16em] text-[#B7E84B]">ICCC</p>
+                <p className="mt-1 text-xs font-medium leading-5 text-white/68">Infrastructure Capacity Command Centre</p>
               </div>
             )}
             <button
               aria-label={shellCollapsed ? "Expand navigation" : "Collapse navigation"}
-              className="rounded-2xl border border-white/70 bg-white/70 p-2 text-slate-500 transition hover:bg-white hover:text-slate-900"
+              className={cn(
+                "rounded-2xl border border-white/10 bg-white/5 p-2 text-white/55 transition hover:bg-white/10 hover:text-white",
+                !shellCollapsed && "absolute right-4 top-6",
+              )}
               onClick={() => setShellCollapsed((current) => !current)}
               type="button"
             >
@@ -266,8 +281,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className={cn(
                   "rounded-2xl text-sm font-medium transition-colors",
                   active
-                    ? "bg-white/85 text-slate-950 shadow-[0_10px_30px_rgba(168,85,247,0.10)]"
-                    : "text-slate-700 hover:bg-white/50 hover:text-slate-950",
+                    ? "bg-[#8bd80b] text-[#10100f] shadow-[0_14px_34px_-24px_rgba(139,216,11,0.75)]"
+                    : "text-white/68 hover:bg-white/8 hover:text-white",
                   shellCollapsed
                     ? "flex justify-center px-0 py-3"
                     : "flex items-center gap-3 px-3 py-2.5",
@@ -279,7 +294,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             );
           })}
           <div className={cn("pt-4", shellCollapsed ? "sr-only" : "")}>
-            <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">Security</p>
+            <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-white/35">Security</p>
           </div>
           {securityNavigation.map((item) => {
             const Icon = item.icon;
@@ -293,8 +308,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 className={cn(
                   "rounded-2xl text-sm font-medium transition-colors",
                   active
-                    ? "bg-white/85 text-slate-950 shadow-[0_10px_30px_rgba(168,85,247,0.10)]"
-                    : "text-slate-700 hover:bg-white/50 hover:text-slate-950",
+                    ? "bg-[#8bd80b] text-[#10100f] shadow-[0_14px_34px_-24px_rgba(139,216,11,0.75)]"
+                    : "text-white/68 hover:bg-white/8 hover:text-white",
                   shellCollapsed
                     ? "flex justify-center px-0 py-3"
                     : "flex items-center gap-3 px-3 py-2.5",
@@ -307,10 +322,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })}
         </nav>
 
-        <div className={cn("border-t border-white/60 py-4", shellCollapsed ? "px-3" : "px-4")}>
+        <div className={cn("border-t border-white/10 py-4", shellCollapsed ? "px-3" : "px-4")}>
           <div
             className={cn(
-              "rounded-2xl bg-white/60 backdrop-blur",
+              "rounded-2xl bg-white/8 text-white ring-1 ring-white/10",
               shellCollapsed ? "flex justify-center px-0 py-3" : "flex items-center gap-3 px-3 py-3",
             )}
             title={shellCollapsed ? OPERATOR_NAME : undefined}
@@ -320,8 +335,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </Avatar>
             {shellCollapsed ? null : (
               <div>
-                <p className="text-sm font-semibold text-slate-900">{OPERATOR_NAME}</p>
-                <p className="text-xs text-slate-500">Access Operations</p>
+                <p className="text-sm font-semibold text-white">{OPERATOR_NAME}</p>
+                <p className="text-xs text-white/50">Access Operations</p>
               </div>
             )}
           </div>
@@ -329,26 +344,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className={cn("transition-[margin] duration-300", shellCollapsed ? "lg:ml-24" : "lg:ml-72")}>
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-white/55 bg-white/58 px-4 backdrop-blur-xl sm:px-6">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-stone-200/80 bg-[#f8f6f0]/90 px-4 backdrop-blur-xl sm:px-6">
           <div>
-            <h1 className="text-lg font-semibold text-slate-900">{getPageTitle(pathname)}</h1>
+            <h1 className="text-lg font-semibold text-stone-950">{getPageTitle(pathname)}</h1>
           </div>
           <div className="flex items-center gap-2">
+            {topbarActions ? <div className="mr-1 flex items-center">{topbarActions}</div> : null}
             <div className="relative" ref={notificationsRef}>
               <button
-                className="relative rounded-full p-2 text-slate-500 transition hover:bg-white/80 hover:text-slate-900"
+                className="relative rounded-full p-2 text-stone-500 transition hover:bg-white hover:text-stone-950"
                 type="button"
                 onClick={() => setNotificationsOpen((current) => !current)}
               >
                 <Bell className="h-5 w-5" />
                 {unreadCount > 0 ? (
-                  <span className="absolute right-1 top-1 rounded-full bg-indigo-600 px-1.5 text-[10px] font-semibold text-white">
+                  <span className="absolute right-1 top-1 rounded-full bg-[#8bd80b] px-1.5 text-[10px] font-semibold text-[#10100f]">
                     {unreadCount > 9 ? "9+" : unreadCount}
                   </span>
                 ) : null}
               </button>
               {notificationsOpen ? (
-                <div className="absolute right-0 top-12 w-[24rem] overflow-hidden rounded-3xl border border-white/70 bg-white/95 shadow-[0_25px_60px_rgba(15,23,42,0.12)] backdrop-blur-xl">
+                <div className="absolute right-0 top-12 w-[24rem] overflow-hidden rounded-3xl border border-stone-200 bg-white/96 shadow-[0_25px_60px_rgba(27,27,26,0.14)] backdrop-blur-xl">
                   <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
                     <div>
                       <p className="text-sm font-semibold text-slate-900">Notifications</p>
@@ -356,7 +372,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         {notificationsLoading ? "Refreshingâ€¦" : `${notifications.length} recent updates`}
                       </p>
                     </div>
-                    <Link href="/audit" className="text-xs font-medium text-indigo-600 hover:text-indigo-700">
+                    <Link href="/audit" className="text-xs font-medium text-[#4f7800] hover:text-[#2f4700]">
                       View audit
                     </Link>
                   </div>
@@ -372,13 +388,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             item.direction === "received"
                               ? "bg-emerald-500"
                               : item.direction === "sent"
-                                ? "bg-indigo-500"
+                                ? "bg-[#8bd80b]"
                                 : "bg-slate-300";
                           return (
                             <Link
                               key={item.id}
                               href={item.href || "/audit"}
-                              className="block rounded-2xl border border-slate-100 bg-slate-50/70 px-3 py-3 transition hover:border-indigo-200 hover:bg-white"
+                              className="block rounded-2xl border border-stone-100 bg-stone-50/70 px-3 py-3 transition hover:border-[#d4ec9d] hover:bg-white"
                               onClick={() => setNotificationsOpen(false)}
                             >
                               <div className="flex items-start justify-between gap-3">
@@ -431,7 +447,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </div>
               ) : null}
             </div>
-            <button className="rounded-full p-2 text-slate-500 transition hover:bg-white/80 hover:text-slate-900" type="button">
+            <button className="rounded-full p-2 text-stone-500 transition hover:bg-white hover:text-stone-950" type="button">
               <Search className="h-5 w-5" />
             </button>
             <Avatar className="h-9 w-9">
@@ -440,7 +456,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <div className="border-b border-white/50 bg-white/58 px-4 py-3 backdrop-blur-xl lg:hidden">
+        <div className="border-b border-stone-200/80 bg-[#f8f6f0]/90 px-4 py-3 backdrop-blur-xl lg:hidden">
           <div className="flex gap-2 overflow-x-auto">
             {[...navigation, ...securityNavigation].map((item) => {
               const active = pathname === item.href || (item.href === "/cases" && pathname.startsWith("/cases/"));
@@ -451,8 +467,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   className={cn(
                     "whitespace-nowrap rounded-full border px-3 py-1.5 text-sm font-medium",
                     active
-                      ? "border-white/70 bg-white/80 text-slate-950"
-                      : "border-white/60 bg-white/50 text-slate-700",
+                      ? "border-[#8bd80b] bg-[#effad8] text-[#10100f]"
+                      : "border-stone-200 bg-white/70 text-stone-700",
                   )}
                 >
                   {item.label}
@@ -465,6 +481,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <main className="min-h-[calc(100vh-3.5rem)] p-4 sm:p-6">{children}</main>
       </div>
     </div>
+    </TopbarActionsContext.Provider>
   );
 }
 

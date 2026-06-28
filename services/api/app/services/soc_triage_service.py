@@ -606,16 +606,19 @@ def stats(db: Session, actor: SocActor) -> dict[str, float | int]:
 
 
 async def seed_sample_alerts(db: Session, actor: SocActor) -> int:
+    if not settings.demo_mode:
+        raise HTTPException(status_code=403, detail="Sample SOC alerts are only available when DEMO_MODE=true.")
+
     rows = [
         {
             "SystemAlertId": "sample-001",
-            "AlertName": "Impossible travel activity for Nazish.Baliyan@inceptionai.ai",
+            "AlertName": "Impossible travel activity for demo.user@example.com",
             "AlertSeverity": "Medium",
             "Description": "User signed in from two distant geographies within a short time window.",
             "AlertRule": "Impossible travel",
             "Status": "New",
             "TimeGenerated": _now_utc().isoformat(),
-            "Entities": [{"Type": "account", "Name": "Nazish.Baliyan@inceptionai.ai"}],
+            "Entities": [{"Type": "account", "Name": "demo.user@example.com"}],
         },
         {
             "SystemAlertId": "sample-002",

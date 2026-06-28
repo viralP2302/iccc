@@ -180,7 +180,7 @@ export default function CaseDetailPage({ params }: { params: { caseNumber: strin
             {timeline.map((event, index) => (
               <div key={event.title} className="flex gap-4">
                 <div className="flex flex-col items-center">
-                  <span className="h-3 w-3 rounded-full bg-indigo-600" />
+                  <span className="h-3 w-3 rounded-full bg-[#1b1b1a]" />
                   {index < timeline.length - 1 ? <span className="mt-2 h-full w-px bg-gray-200" /> : null}
                 </div>
                 <div className="pb-4">
@@ -254,7 +254,7 @@ export default function CaseDetailPage({ params }: { params: { caseNumber: strin
               <Link
                 key={item.case_number}
                 href={`/cases/${item.case_number}`}
-                className="flex items-center justify-between rounded-xl border border-gray-200 px-4 py-3 transition hover:border-indigo-200 hover:bg-indigo-50"
+                className="flex items-center justify-between rounded-xl border border-gray-200 px-4 py-3 transition hover:border-[#bfe56f] hover:bg-[#effad8]"
               >
                 <div>
                   <p className="font-medium text-slate-900">{item.case_number}</p>

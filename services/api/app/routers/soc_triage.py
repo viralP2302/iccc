@@ -35,7 +35,7 @@ def current_soc_actor(
     email = (x_user_email or settings.default_operator_email or "").strip()
     if not email:
         raise HTTPException(status_code=400, detail="Operator email is not configured. Set DEFAULT_OPERATOR_EMAIL until SSO is enabled.")
-    tenant_id = (x_tenant_id or "inceptionai.ai").strip()
+    tenant_id = (x_tenant_id or settings.default_tenant_id).strip()
     return SocActor(email=email, role=(x_user_role or "security_analyst").strip(), tenant_id=tenant_id)
 
 
@@ -85,6 +85,8 @@ async def seed_sample(
     db: Session = Depends(get_db),
     actor: SocActor = Depends(current_soc_actor),
 ):
+    if not settings.demo_mode:
+        raise HTTPException(status_code=403, detail="Sample SOC alerts are only available when DEMO_MODE=true.")
     imported = await service.seed_sample_alerts(db, actor)
     return SocSyncResponse(ok=True, imported=imported, updated=0, skipped=0, message="Sample SOC triage alerts are ready.")
 

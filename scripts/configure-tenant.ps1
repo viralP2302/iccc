@@ -1,8 +1,12 @@
 param(
-    [string]$OldDomain = "inceptionai.ai",
-    [string]$TenantDomain = "mbzuai.ac.ae",
-    [string]$OldOperatorEmail = "viral.patel@inceptionai.ai",
-    [string]$OperatorEmail = "viral.patel@mbzuai.ac.ae",
+    [Parameter(Mandatory = $true)]
+    [string]$OldDomain,
+    [Parameter(Mandatory = $true)]
+    [string]$TenantDomain,
+    [Parameter(Mandatory = $true)]
+    [string]$OldOperatorEmail,
+    [Parameter(Mandatory = $true)]
+    [string]$OperatorEmail,
     [string]$OldProductName = "Inception Access Hub",
     [string]$ProductName = "MBZUAI Access Hub",
     [switch]$IncludeDocs

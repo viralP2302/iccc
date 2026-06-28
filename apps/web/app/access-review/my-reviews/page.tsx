@@ -42,13 +42,17 @@ export default function MyAccessReviewsPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-600">Manager workspace</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#5f9200]">Manager workspace</p>
           <h2 className="mt-2 text-2xl font-semibold text-slate-950">My Access Reviews</h2>
           <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
             Certify access by employee, accept AI suggestions when appropriate, and submit reviewer decisions.
           </p>
         </div>
-        <Button variant="outline" onClick={loadAssignments}>
+        <Button
+          className="border-transparent bg-[#8bd80b] font-semibold text-[#11130c] hover:bg-[#a8f133]"
+          onClick={loadAssignments}
+          variant="outline"
+        >
           <RefreshCw className="mr-2 h-4 w-4" />
           Refresh
         </Button>
@@ -107,7 +111,7 @@ export default function MyAccessReviewsPage() {
                       <TableCell className="text-right">
                         <Link
                           href={`/access-review/my-reviews/${assignment.id}`}
-                          className="inline-flex h-9 items-center justify-center rounded-lg bg-indigo-600 px-3 text-sm font-medium text-white transition hover:bg-indigo-700"
+                          className="inline-flex h-9 items-center justify-center rounded-lg bg-[#1b1b1a] px-3 text-sm font-medium text-white transition hover:bg-[#292927]"
                         >
                           Review
                         </Link>

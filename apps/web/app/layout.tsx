@@ -4,8 +4,8 @@ import { AppShell } from "@/components/layout/app-shell";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Inception Access Hub",
-  description: "Inception identity orchestration and governance workspace",
+  title: "ICCC | Infrastructure Capacity Command Centre",
+  description: "Inception42 infrastructure capacity and access governance command centre",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

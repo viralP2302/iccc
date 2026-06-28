@@ -386,7 +386,7 @@ function AddAccessContent() {
             <div
               key={label}
               className={`rounded-xl border p-4 ${
-                active ? "border-indigo-200 bg-indigo-50" : complete ? "border-emerald-200 bg-emerald-50" : "border-gray-200 bg-white"
+                active ? "border-[#bfe56f] bg-[#effad8]" : complete ? "border-emerald-200 bg-emerald-50" : "border-gray-200 bg-white"
               }`}
             >
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Step {current}</p>
@@ -439,7 +439,7 @@ function AddAccessContent() {
                     <button
                       key={profile.id}
                       className={`rounded-xl border p-4 text-left transition ${
-                        employee.email === profile.email ? "border-indigo-200 bg-indigo-50" : "border-gray-200 bg-white hover:border-indigo-100"
+                        employee.email === profile.email ? "border-[#bfe56f] bg-[#effad8]" : "border-gray-200 bg-white hover:border-[#d4ec9d]"
                       }`}
                       onClick={() => {
                         setQuery(profile.display_name);
@@ -503,11 +503,11 @@ function AddAccessContent() {
                   />
 
                   {!loadingSuggestions && suggestions.length > 0 ? (
-                    <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50 p-5">
+                    <div className="mt-4 rounded-xl border border-[#bfe56f] bg-[#effad8] p-5">
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <div className="flex items-center gap-2">
-                            <Sparkles className="h-4 w-4 text-indigo-600" />
+                            <Sparkles className="h-4 w-4 text-[#5f9200]" />
                             <p className="font-semibold text-slate-900">AI Suggested Access</p>
                           </div>
                           <p className="mt-2 text-sm text-slate-600">Employees with similar roles typically receive these:</p>
@@ -525,7 +525,7 @@ function AddAccessContent() {
                         {suggestions.map((suggestion, index) => (
                           <label
                             key={`${suggestion.application}-${suggestion.permission_level}-${index}`}
-                            className="flex items-center justify-between gap-3 rounded-xl border border-indigo-100 bg-white px-4 py-3"
+                            className="flex items-center justify-between gap-3 rounded-xl border border-[#d4ec9d] bg-white px-4 py-3"
                           >
                             <div className="flex items-center gap-3">
                               <Checkbox checked={selectedSuggestions.has(index)} onChange={() => toggleSuggestion(index)} />

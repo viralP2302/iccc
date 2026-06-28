@@ -111,7 +111,7 @@ export function EmployeeAccessOverview({ overview, compact = false }: { overview
           onClick={() => setActiveItem(null)}
         >
           <div
-            className="max-h-[88vh] w-full max-w-5xl overflow-y-auto rounded-[28px] border border-indigo-100 bg-white/95 p-5 shadow-[0_30px_120px_rgba(15,23,42,0.28)] backdrop-blur"
+            className="max-h-[88vh] w-full max-w-5xl overflow-y-auto rounded-[28px] border border-[#d4ec9d] bg-white/95 p-5 shadow-[0_30px_120px_rgba(15,23,42,0.28)] backdrop-blur"
             ref={panelRef}
             onClick={(event) => event.stopPropagation()}
           >
@@ -208,7 +208,7 @@ function AccessRow({ item, onClick, selected, compact = false }: { item: Entitle
     <button
       className={cn(
         "min-w-0 overflow-hidden rounded-2xl border bg-white px-4 py-4 text-left shadow-sm shadow-slate-100 transition",
-        selected ? "border-indigo-200 ring-2 ring-indigo-100" : "border-white hover:border-indigo-100 hover:shadow-[0_12px_30px_rgba(15,23,42,0.06)]",
+        selected ? "border-[#bfe56f] ring-2 ring-[#d4ec9d]" : "border-white hover:border-[#d4ec9d] hover:shadow-[0_12px_30px_rgba(15,23,42,0.06)]",
       )}
       onClick={onClick}
       type="button"

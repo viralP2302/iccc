@@ -7,11 +7,11 @@ type BrandMarkProps = {
 
 const variants = {
   color: {
-    outerLeft: "#F26A3D",
-    innerLeft: "#E9492F",
-    innerRight: "#3346B6",
-    outerRight: "#4B53D0",
-    center: "#3B1A1D",
+    outerLeft: "#8BD80B",
+    innerLeft: "#B7E84B",
+    innerRight: "#B9C2D3",
+    outerRight: "#6F7888",
+    center: "#1B1B1A",
   },
   "mono-light": {
     outerLeft: "#FFFFFF",
@@ -28,6 +28,23 @@ const variants = {
     center: "#111827",
   },
 } as const;
+
+export function InceptionWordmark({ className }: { className?: string }) {
+  return (
+    <div
+      aria-label="Inception42"
+      className={cn(
+        "relative h-12 w-44 overflow-hidden rounded-xl bg-[#1b1b1a] ring-1 ring-white/10",
+        className,
+      )}
+      role="img"
+    >
+      <div
+        className="absolute inset-0 bg-[url('/brand/inception42-background.jpg')] bg-[length:720px_auto] bg-[position:0.8rem_0.7rem] bg-no-repeat"
+      />
+    </div>
+  );
+}
 
 export function BrandMark({ className, variant = "color" }: BrandMarkProps) {
   const colors = variants[variant];

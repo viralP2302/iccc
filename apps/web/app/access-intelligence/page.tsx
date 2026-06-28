@@ -74,7 +74,7 @@ function ActionCard({
   return (
     <div className="rounded-lg border border-slate-200 bg-white p-4">
       <div className="flex items-start gap-3">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#effad8] text-[#5f9200]">
           <Icon className="h-5 w-5" />
         </div>
         <div className="min-w-0">

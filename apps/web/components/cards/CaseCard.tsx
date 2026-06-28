@@ -32,7 +32,7 @@ export function CaseCard({ card }: Props) {
             {formatRelativeTime(card.sla_due_at)}
           </Badge>
         ) : null}
-        <Link className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-white px-3 py-1.5 text-sm font-medium text-indigo-700 transition hover:bg-indigo-50" href={`/cases/${card.case_number}`}>
+        <Link className="inline-flex items-center gap-2 rounded-full border border-[#bfe56f] bg-white px-3 py-1.5 text-sm font-medium text-[#2f4700] transition hover:bg-[#effad8]" href={`/cases/${card.case_number}`}>
           <Ticket className="h-4 w-4" />
           View case
         </Link>

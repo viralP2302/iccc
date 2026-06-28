@@ -10,7 +10,7 @@ export const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(({ cla
       ref={ref}
       type="checkbox"
       className={cn(
-        "h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-2 focus:ring-indigo-500",
+        "h-4 w-4 rounded border-gray-300 text-[#8bd80b] focus:ring-2 focus:ring-[#8bd80b]",
         className,
       )}
       {...props}

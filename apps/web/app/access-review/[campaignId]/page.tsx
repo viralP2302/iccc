@@ -93,7 +93,7 @@ export default function AccessReviewCampaignPage({ params }: { params: { campaig
     <div className="space-y-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <Link href="/access-review" className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 hover:text-indigo-700">
+          <Link href="/access-review" className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 hover:text-[#2f4700]">
             <ArrowLeft className="h-4 w-4" />
             Back to campaigns
           </Link>
@@ -106,7 +106,11 @@ export default function AccessReviewCampaignPage({ params }: { params: { campaig
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={loadCampaign}>
+          <Button
+            className="border-transparent bg-[#8bd80b] font-semibold text-[#11130c] hover:bg-[#a8f133]"
+            onClick={loadCampaign}
+            variant="outline"
+          >
             <RefreshCw className="mr-2 h-4 w-4" />
             Refresh
           </Button>
@@ -179,7 +183,7 @@ export default function AccessReviewCampaignPage({ params }: { params: { campaig
                         </Button>
                         <Link
                           href={`/access-review/my-reviews/${assignment.id}`}
-                          className="inline-flex h-9 items-center justify-center rounded-lg bg-indigo-600 px-3 text-sm font-medium text-white transition hover:bg-indigo-700"
+                          className="inline-flex h-9 items-center justify-center rounded-lg bg-[#1b1b1a] px-3 text-sm font-medium text-white transition hover:bg-[#292927]"
                         >
                           Open <ExternalLink className="ml-2 h-4 w-4" />
                         </Link>

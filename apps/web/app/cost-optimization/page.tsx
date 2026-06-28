@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowRightLeft,
   Bot,
@@ -20,6 +20,8 @@ import {
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 
+import { InfrastructureCostView } from "@/components/cost/InfrastructureCostView";
+import { useAppShellTopbarActions } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -131,6 +133,30 @@ function CostOptimizationContent() {
   const [costError, setCostError] = useState<string | null>(null);
   const [loadingCost, setLoadingCost] = useState(false);
   const [activeItem, setActiveItem] = useState<CostOptimizationApp | null>(null);
+  // The active view (personal "user" vs "org") is persisted in the URL (?view=)
+  // so deep links, browser back/forward, and the report page's "Back to Overview"
+  // all return to the same view the user was in - instead of always resetting to
+  // the personal "Find Employee" screen.
+  const [viewMode, setViewMode] = useState<"user" | "org">(
+    searchParams.get("view") === "org" ? "org" : "user",
+  );
+  const setTopbarActions = useAppShellTopbarActions();
+
+  // Keep state in sync with the URL (handles browser back/forward + deep links).
+  useEffect(() => {
+    const next = searchParams.get("view") === "org" ? "org" : "user";
+    setViewMode((prev) => (prev === next ? prev : next));
+  }, [searchParams]);
+
+  const selectView = useCallback(
+    (mode: "user" | "org") => {
+      setViewMode(mode);
+      const params = new URLSearchParams(Array.from(searchParams.entries()));
+      params.set("view", mode);
+      router.replace(`/cost-optimization?${params.toString()}`, { scroll: false });
+    },
+    [router, searchParams],
+  );
 
   const thresholdDays = useMemo(() => {
     const rawValue = inactivePreset === "custom" ? customInactiveDays : inactivePreset;
@@ -238,6 +264,37 @@ function CostOptimizationContent() {
     void handleSearch(cleanedEmail);
   }, [searchParams]);
 
+  useEffect(() => {
+    if (!setTopbarActions) return;
+
+    setTopbarActions(
+      <div className="inline-flex rounded-xl border border-stone-200 bg-white/80 p-1 shadow-sm backdrop-blur">
+        <button
+          className={cn(
+            "rounded-lg px-3 py-1.5 text-sm font-semibold transition sm:px-4",
+            viewMode === "user" ? "bg-stone-950 text-white shadow-sm" : "text-stone-500 hover:text-stone-950",
+          )}
+          onClick={() => selectView("user")}
+          type="button"
+        >
+          User View
+        </button>
+        <button
+          className={cn(
+            "rounded-lg px-3 py-1.5 text-sm font-semibold transition sm:px-4",
+            viewMode === "org" ? "bg-[#8bd80b] text-[#10100f] shadow-sm" : "text-stone-500 hover:text-stone-950",
+          )}
+          onClick={() => selectView("org")}
+          type="button"
+        >
+          Org View
+        </button>
+      </div>,
+    );
+
+    return () => setTopbarActions(null);
+  }, [setTopbarActions, viewMode, selectView]);
+
   const launchRemovalRequest = (item: CostOptimizationApp) => {
     if (!selectedEmployee) return;
     const noteParts = [
@@ -266,6 +323,10 @@ function CostOptimizationContent() {
 
   return (
     <section className="space-y-6">
+      {viewMode === "org" ? (
+        <InfrastructureCostView />
+      ) : (
+        <>
       {activeItem && selectedEmployee ? (
         <div
           aria-modal="true"
@@ -274,7 +335,7 @@ function CostOptimizationContent() {
           onClick={() => setActiveItem(null)}
         >
           <div
-            className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-[28px] border border-indigo-100 bg-white/95 p-6 shadow-[0_30px_120px_rgba(15,23,42,0.28)] backdrop-blur"
+            className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-[28px] border border-[#d4ec9d] bg-white/95 p-6 shadow-[0_30px_120px_rgba(15,23,42,0.28)] backdrop-blur"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-4">
@@ -338,8 +399,8 @@ function CostOptimizationContent() {
               ) : null}
             </div>
 
-            <div className="mt-5 rounded-2xl border border-indigo-100 bg-indigo-50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">Cleanup path</p>
+            <div className="mt-5 rounded-2xl border border-[#d4ec9d] bg-[#effad8] p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-[#2f4700]">Cleanup path</p>
               <p className="mt-2 text-sm font-medium text-slate-900">
                 {activeItem.cleanup_path || "Review this entitlement source before creating a removal request."}
               </p>
@@ -371,7 +432,7 @@ function CostOptimizationContent() {
         </div>
       ) : null}
 
-      <Card className="border-indigo-100 bg-white/80 backdrop-blur-sm">
+      <Card className="border-[#d4ec9d] bg-white/80 backdrop-blur-sm">
         <CardHeader>
           <CardTitle>Find Employee</CardTitle>
         </CardHeader>
@@ -451,7 +512,7 @@ function CostOptimizationContent() {
                   key={profile.id}
                   className={cn(
                     "rounded-xl border p-4 text-left transition",
-                    selectedEmployee?.email === profile.email ? "border-indigo-200 bg-indigo-50" : "border-gray-200 bg-white hover:border-indigo-100",
+                    selectedEmployee?.email === profile.email ? "border-[#bfe56f] bg-[#effad8]" : "border-gray-200 bg-white hover:border-[#d4ec9d]",
                   )}
                   onClick={() => {
                     setQuery(profile.display_name);
@@ -611,9 +672,9 @@ function CostOptimizationContent() {
                         {item.recommendation ? <p className="mt-2 line-clamp-2 text-sm font-medium text-slate-700">{item.recommendation}</p> : null}
 
                         {item.cleanup_path ? (
-                          <div className="mt-4 rounded-xl border border-indigo-100 bg-white/75 px-3 py-3">
+                          <div className="mt-4 rounded-xl border border-[#d4ec9d] bg-white/75 px-3 py-3">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="rounded-full border border-indigo-100 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-indigo-700">
+                              <span className="rounded-full border border-[#d4ec9d] bg-[#effad8] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-[#2f4700]">
                                 {sourceTypeLabel(item.source_type)}
                               </span>
                               {!item.is_directly_removable ? (
@@ -672,6 +733,8 @@ function CostOptimizationContent() {
           ) : null}
         </div>
       ) : null}
+        </>
+      )}
     </section>
   );
 }
@@ -698,7 +761,7 @@ function SummaryStat({
   tone: "indigo" | "rose" | "amber" | "emerald";
 }) {
   const toneClasses = {
-    indigo: "bg-indigo-50 text-indigo-600",
+    indigo: "bg-[#effad8] text-[#5f9200]",
     rose: "bg-rose-50 text-rose-600",
     amber: "bg-amber-50 text-amber-600",
     emerald: "bg-emerald-50 text-emerald-600",
