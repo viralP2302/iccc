@@ -21,6 +21,8 @@ import {
   Server,
   Sparkles,
   Tag,
+  TrendingDown,
+  TrendingUp,
   X,
 } from "lucide-react";
 import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -36,6 +38,7 @@ import {
   type InfrastructureCostSyncStatus,
   type InfrastructureCostSubscription,
   type InfrastructureCostSubscriptionDetail,
+  type OrgCostTrend,
   type SubscriptionBillingHistory,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -912,6 +915,152 @@ function TrendInsightCards({ detail }: { detail: InfrastructureCostSubscriptionD
         <p className="mt-1 text-xs opacity-80">{insight.projected_delta != null ? `${moneySigned(insight.projected_delta)} projected delta` : "More history needed"}</p>
       </div>
     </div>
+  );
+}
+
+function orgTrendMonthLabel(value: string) {
+  const date = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("en", { month: "short", year: "2-digit" });
+}
+
+function OrgTrendCard() {
+  const [data, setData] = useState<OrgCostTrend | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+    setError(null);
+    try {
+      setData(await api.getOrgCostTrend(6));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load spend trend.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    void load(false);
+  }, []);
+
+  const insight = data?.insights;
+  const points = data?.trend ?? [];
+  const currentPeriod = points.length ? points[points.length - 1].billing_period : null;
+  const chartData = points.map((item) => ({
+    label: orgTrendMonthLabel(item.billing_period),
+    cost: item.cost_usd,
+    current: item.billing_period === currentPeriod,
+  }));
+  const rising = (insight?.change_amount ?? 0) > 0;
+
+  return (
+    <GlassCard className="mt-4 p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="font-semibold text-white">Organization spend trend</h3>
+          <p className="mt-1 text-sm text-slate-500">
+            Total Azure spend across all subscriptions by billing month, with a month-end projection.
+          </p>
+        </div>
+        <button
+          className="flex items-center gap-1.5 rounded-lg border border-transparent bg-[#8bd80b] px-2.5 py-1 text-[11px] font-semibold text-[#11130c] hover:bg-[#a8f133] disabled:opacity-50"
+          disabled={refreshing || loading}
+          onClick={() => void load(true)}
+          type="button"
+        >
+          <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+          Refresh
+        </button>
+      </div>
+
+      {loading ? (
+        <div className="mt-4 flex h-56 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.02]">
+          <RefreshCw className="h-5 w-5 animate-spin text-slate-500" />
+        </div>
+      ) : error ? (
+        <div className="mt-4 rounded-2xl border border-amber-400/20 bg-amber-500/10 p-4 text-sm text-amber-100">{error}</div>
+      ) : chartData.length < 2 ? (
+        <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03] p-6 text-center">
+          <Layers3 className="mx-auto mb-3 h-8 w-8 text-purple-200" />
+          <p className="font-semibold text-white">Trend builds as monthly snapshots accumulate</p>
+          <p className="mt-2 text-sm text-slate-500">
+            Each sync stores a monthly total per subscription. Once two or more billing months are captured, the
+            organization trend and projection appear here.
+          </p>
+        </div>
+      ) : (
+        <>
+          {insight ? (
+            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Change vs last month</p>
+                <p className={cn("mt-3 flex items-center gap-1.5 text-xl font-bold", rising ? "text-amber-200" : "text-emerald-200")}>
+                  {insight.change_amount != null ? (rising ? <TrendingUp className="h-4 w-4" /> : <TrendingDown className="h-4 w-4" />) : null}
+                  {moneySigned(insight.change_amount)}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">{percentSigned(insight.change_percent)}</p>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Projected month-end</p>
+                <p className="mt-3 text-xl font-bold text-white">{costLabel(insight.projected_month_end)}</p>
+                <p className="mt-1 text-xs text-slate-500">{insight.projection_method.replaceAll("_", " ")}</p>
+              </div>
+              <div
+                className={cn(
+                  "rounded-2xl border p-4",
+                  insight.projected_delta && insight.projected_delta > 0
+                    ? "border-amber-400/20 bg-amber-500/10 text-amber-100"
+                    : "border-emerald-400/20 bg-emerald-500/10 text-emerald-100",
+                )}
+              >
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] opacity-70">Run-rate risk</p>
+                <p className="mt-3 text-xl font-bold">
+                  {insight.confidence === "low" ? "Limited" : insight.projected_delta && insight.projected_delta > 0 ? "Increasing" : "Stable"}
+                </p>
+                <p className="mt-1 text-xs opacity-80">
+                  {insight.projected_delta != null ? `${moneySigned(insight.projected_delta)} vs last month` : "More history needed"}
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="mt-4 h-56 w-full">
+            <ResponsiveContainer height="100%" width="100%">
+              <BarChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
+                <XAxis axisLine={false} dataKey="label" stroke="#64748b" tickLine={false} tick={{ fontSize: 12 }} />
+                <YAxis
+                  axisLine={false}
+                  stroke="#64748b"
+                  tickFormatter={(value: number) => money(value)}
+                  tickLine={false}
+                  tick={{ fontSize: 11 }}
+                  width={64}
+                />
+                <Tooltip
+                  contentStyle={{ background: "#11111a", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 12, color: "#e2e8f0" }}
+                  cursor={{ fill: "rgba(255,255,255,0.04)" }}
+                  formatter={(value) => [money(Number(value)), "Spend"]}
+                />
+                <Bar dataKey="cost" radius={[6, 6, 0, 0]}>
+                  {chartData.map((point) => (
+                    <Cell fill={point.current ? "#8b5cf6" : "rgba(255,255,255,0.18)"} key={point.label} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <p className="mt-2 text-xs text-slate-500">
+            The highlighted bar is the current billing month-to-date and is still accruing; the projection above
+            estimates where it lands at month-end.
+          </p>
+        </>
+      )}
+    </GlassCard>
   );
 }
 
@@ -1889,7 +2038,18 @@ export function InfrastructureCostView() {
             </div>
           )}
           <div className="space-y-1 rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-slate-300">
-            <p>{overview.data_source === "azure_live" ? "Queried from Azure Cost Management" : "Cached executive snapshot"}</p>
+            <p
+              className={cn(
+                overview.data_source === "cache_stale" && "text-amber-200",
+                overview.data_source === "azure_live" && "text-[#8bd80b]",
+              )}
+            >
+              {overview.data_source === "azure_live"
+                ? "Queried live from Azure Cost Management"
+                : overview.data_source === "cache_stale"
+                  ? "Azure rate-limited — showing last good data"
+                  : "Cached executive snapshot"}
+            </p>
             <p
               className="font-medium text-slate-500"
               title={overview.last_synced ? new Date(overview.last_synced).toLocaleString() : undefined}
@@ -1899,9 +2059,9 @@ export function InfrastructureCostView() {
           </div>
           <Button
             className="h-10 border-transparent bg-[#8bd80b] font-semibold text-[#11130c] hover:bg-[#a8f133] disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={!canRefreshCache || refreshing || isSyncing}
+            disabled={refreshing || isSyncing}
             onClick={() => void loadOverview(true)}
-            title={canRefreshCache ? "Refresh billing-month-to-date cache" : "Refresh is available for Billing month to date only"}
+            title={canRefreshCache ? "Refresh billing-month-to-date cache" : "Re-query this date range live from Azure"}
             type="button"
             variant="outline"
           >
@@ -1933,6 +2093,7 @@ export function InfrastructureCostView() {
 
         <TabsContent className="mt-5" value="overview">
           <DonutOverview openSubscription={openSubscription} overview={overview} setActiveTab={setActiveTab} setGroupFilter={setGroupFilter} setUntaggedOnly={setUntaggedOnly} />
+          <OrgTrendCard />
         </TabsContent>
         <TabsContent className="mt-5" value="subscriptions">
           <SubscriptionTree

@@ -1585,8 +1585,11 @@ def get_cost_trend(subscription_id: str, months: int, db: Session) -> list[dict[
     ]
 
 
-def get_trend_insights(subscription_id: str, current_cost: float, db: Session) -> dict[str, Any]:
-    trend = get_cost_trend(subscription_id, 6, db)
+def _trend_projection(trend: list[dict[str, Any]], current_cost: float) -> dict[str, Any]:
+    """Shared month-to-date run-rate projection used by both the per-subscription
+    and the org-wide trend. ``trend`` is the ascending list of monthly snapshots
+    (``billing_period``/``cost_usd``); ``current_cost`` is the live month-to-date
+    total for the same scope."""
     current_period = _billing_period_start().isoformat()
     previous_rows = [item for item in trend if item["billing_period"] != current_period]
     previous_cost = previous_rows[-1]["cost_usd"] if previous_rows else None
@@ -1617,6 +1620,44 @@ def get_trend_insights(subscription_id: str, current_cost: float, db: Session) -
         "confidence": confidence,
         "warnings": warnings,
     }
+
+
+def get_trend_insights(subscription_id: str, current_cost: float, db: Session) -> dict[str, Any]:
+    return _trend_projection(get_cost_trend(subscription_id, 6, db), current_cost)
+
+
+def get_org_cost_trend(months: int, db: Session) -> list[dict[str, Any]]:
+    """Org-wide monthly spend history.
+
+    Each subscription can have several snapshots per billing period, so we first
+    collapse to one row per (subscription, period) using the period max - the
+    same convention as ``get_cost_trend`` - then sum across subscriptions for the
+    org total per period. Reads only from the stored history table, so this never
+    calls Azure."""
+    sub_period_max = (
+        db.query(
+            SubscriptionCostHistory.subscription_id.label("subscription_id"),
+            SubscriptionCostHistory.billing_period.label("billing_period"),
+            func.max(SubscriptionCostHistory.cost_usd).label("cost_usd"),
+        )
+        .group_by(SubscriptionCostHistory.subscription_id, SubscriptionCostHistory.billing_period)
+        .subquery()
+    )
+    rows = (
+        db.query(sub_period_max.c.billing_period, func.sum(sub_period_max.c.cost_usd))
+        .group_by(sub_period_max.c.billing_period)
+        .order_by(sub_period_max.c.billing_period.desc())
+        .limit(months)
+        .all()
+    )
+    return [
+        {"billing_period": period.isoformat(), "cost_usd": round(_as_float(cost), 2)}
+        for period, cost in reversed(rows)
+    ]
+
+
+def get_org_trend_insights(current_cost: float, db: Session) -> dict[str, Any]:
+    return _trend_projection(get_org_cost_trend(6, db), current_cost)
 
 
 def _latest_cost_rows(db: Session) -> dict[str, SubscriptionCostHistory]:

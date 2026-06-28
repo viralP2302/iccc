@@ -585,8 +585,27 @@ export type InfrastructureCostOverview = {
   range_label?: string;
   range_start?: string;
   range_end?: string;
-  data_source?: "cache" | "azure_live";
+  data_source?: "cache" | "azure_live" | "cache_stale";
   is_custom_range?: boolean;
+  throttled?: boolean;
+};
+
+export type CostTrendInsights = {
+  current_cost: number;
+  previous_cost: number | null;
+  change_amount: number | null;
+  change_percent: number | null;
+  projected_month_end: number;
+  projected_delta?: number | null;
+  projection_method: string;
+  confidence: string;
+  warnings: string[];
+};
+
+export type OrgCostTrend = {
+  trend: Array<{ billing_period: string; cost_usd: number }>;
+  insights: CostTrendInsights;
+  currency: string;
 };
 
 export type InfrastructureCostSubscriptionDetail = {
@@ -608,7 +627,7 @@ export type InfrastructureCostSubscriptionDetail = {
   range_label?: string;
   range_start?: string;
   range_end?: string;
-  data_source?: "cache" | "azure_live";
+  data_source?: "cache" | "azure_live" | "cache_stale";
   is_custom_range?: boolean;
 };
 
@@ -1228,6 +1247,7 @@ export const api = {
     const query = searchParams.toString();
     return appFetch<InfrastructureCostOverview>(`/api/cost/overview${query ? `?${query}` : ""}`);
   },
+  getOrgCostTrend: (months = 6) => appFetch<OrgCostTrend>(`/api/cost/trend?months=${months}`),
   getInfrastructureSubscriptions: (filters?: { product_group?: string; environment?: string; state?: string }) => {
     const searchParams = new URLSearchParams();
     if (filters?.product_group) searchParams.set("product_group", filters.product_group);

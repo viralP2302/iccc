@@ -30,8 +30,10 @@ from app.services.azure_cost_service import (
     fetch_subscription_service_breakdown,
     get_azure_mgmt_token,
     get_cost_trend,
+    get_org_cost_trend,
     get_org_overview_from_db,
     get_org_overview_live,
+    get_org_trend_insights,
     get_subscription_service_costs,
     get_trend_insights,
     run_cost_sync,
@@ -138,6 +140,60 @@ def _attach_range_metadata(overview: dict[str, Any], resolved_range: dict[str, A
     }
 
 
+# Any range other than billing-month-to-date is served by a *live*, org-wide
+# Cost Management pull (the cached DB snapshot only covers the current billing
+# month). Without a cache, every "Last 30 days"/"Last 3 months"/custom-range
+# page load re-hammers Azure and is throttle-prone. A short per-worker TTL cache
+# keyed by (range, start, end) keeps reloads cheap, and a throttle/error falls
+# back to the last good snapshot instead of 500-ing.
+_RANGE_OVERVIEW_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_RANGE_OVERVIEW_CACHE_LOCK = threading.Lock()
+
+
+def _range_overview_cache_key(resolved_range: dict[str, Any]) -> str:
+    return f"{resolved_range['range']}:{resolved_range['start'].isoformat()}:{resolved_range['end'].isoformat()}"
+
+
+def _range_overview_cache_get(key: str, ignore_ttl: bool = False) -> dict[str, Any] | None:
+    ttl_seconds = max(float(settings.cost_history_ttl_hours), 0.0) * 3600.0
+    with _RANGE_OVERVIEW_CACHE_LOCK:
+        entry = _RANGE_OVERVIEW_CACHE.get(key)
+        if not entry:
+            return None
+        stored_at, payload = entry
+        if ignore_ttl or (time.monotonic() - stored_at) <= ttl_seconds:
+            return payload
+        return None
+
+
+def _range_overview_cache_set(key: str, payload: dict[str, Any]) -> None:
+    with _RANGE_OVERVIEW_CACHE_LOCK:
+        _RANGE_OVERVIEW_CACHE[key] = (time.monotonic(), payload)
+
+
+def _custom_range_overview(resolved_range: dict[str, Any], force: bool, db: Session) -> tuple[dict[str, Any], str]:
+    """Serve a non-default range overview: cache-first, then a live Azure pull,
+    then a throttle-safe fall back to the last good snapshot. Returns
+    (overview, data_source) where data_source is cache | azure_live | cache_stale."""
+    key = _range_overview_cache_key(resolved_range)
+    if not force:
+        cached = _range_overview_cache_get(key)
+        if cached is not None:
+            return cached, "cache"
+    try:
+        overview = get_org_overview_live(get_azure_mgmt_token(), resolved_range["start"], resolved_range["end"], db)
+        _range_overview_cache_set(key, overview)
+        return overview, "azure_live"
+    except (CostManagementThrottled, RuntimeError) as exc:
+        stale = _range_overview_cache_get(key, ignore_ttl=True)
+        if stale is not None:
+            return stale, "cache_stale"
+        raise HTTPException(
+            status_code=503,
+            detail="Azure Cost Management is rate-limited or unavailable for this date range right now. Please retry in a moment.",
+        ) from exc
+
+
 @router.get("/overview", dependencies=[Depends(verify_cost_secret)])
 def cost_overview(
     background_tasks: BackgroundTasks,
@@ -149,8 +205,13 @@ def cost_overview(
 ) -> dict[str, Any]:
     resolved_range = _resolve_cost_range(range_value, from_date, to_date)
     if resolved_range["is_custom_range"]:
-        overview = get_org_overview_live(get_azure_mgmt_token(), resolved_range["start"], resolved_range["end"], db)
-        return {**_attach_range_metadata(overview, resolved_range, "azure_live"), "cache_age_minutes": None, "syncing": False}
+        overview, source = _custom_range_overview(resolved_range, force, db)
+        return {
+            **_attach_range_metadata(overview, resolved_range, source),
+            "cache_age_minutes": None,
+            "syncing": False,
+            "throttled": source == "cache_stale",
+        }
 
     # Reads are always served from the cached DB snapshot (kept fresh by the
     # scheduled batch job). A page load never calls Azure. Only an explicit
@@ -189,6 +250,25 @@ def cost_overview(
     return {**_attach_range_metadata(overview, resolved_range, "cache"), "cache_age_minutes": cache_age, "syncing": syncing}
 
 
+@router.get("/trend", dependencies=[Depends(verify_cost_secret)])
+def org_cost_trend(
+    months: int = Query(default=6, ge=2, le=24),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Org-wide spend trend + month-end projection.
+
+    Served entirely from the stored monthly history (no Azure call), so it's
+    cheap and throttle-free. The current month-to-date total comes from the same
+    cached DB snapshot the Overview header uses, keeping the numbers consistent."""
+    overview = get_org_overview_from_db(db)
+    current_cost = float(overview.get("total_cost_usd") or 0)
+    return {
+        "trend": get_org_cost_trend(months, db),
+        "insights": get_org_trend_insights(current_cost, db),
+        "currency": overview.get("currency", "USD"),
+    }
+
+
 @router.get("/subscriptions", dependencies=[Depends(verify_cost_secret)])
 def cost_subscriptions(
     product_group: str | None = None,
@@ -216,9 +296,9 @@ def cost_subscription_detail(
 ) -> dict[str, Any]:
     resolved_range = _resolve_cost_range(range_value, from_date, to_date)
     if resolved_range["is_custom_range"]:
-        overview = get_org_overview_live(get_azure_mgmt_token(), resolved_range["start"], resolved_range["end"], db)
+        overview, range_source = _custom_range_overview(resolved_range, False, db)
     else:
-        overview = get_org_overview_from_db(db)
+        overview, range_source = get_org_overview_from_db(db), "cache"
     subscription = next((item for item in overview["subscriptions"] if item["subscription_id"] == subscription_id), None)
     if subscription is None:
         raise HTTPException(status_code=404, detail="Subscription not found")
@@ -246,7 +326,7 @@ def cost_subscription_detail(
         "range_label": resolved_range["label"],
         "range_start": resolved_range["start"].isoformat(),
         "range_end": resolved_range["end"].isoformat(),
-        "data_source": "azure_live" if resolved_range["is_custom_range"] else "cache",
+        "data_source": range_source,
         "is_custom_range": resolved_range["is_custom_range"],
     }
 
