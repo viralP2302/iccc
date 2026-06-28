@@ -92,9 +92,18 @@ def test_properties_for_disk():
 
 def test_properties_for_vm_drops_power_state():
     info = {"power_state": "Running", "vm_size": "Standard_D2s_v3", "os_type": "Linux"}
-    assert _properties_for("Microsoft.Compute/virtualMachines", info) == {
+    result = _properties_for("Microsoft.Compute/virtualMachines", info)
+    # power_state is a first-class column, never persisted into properties.
+    assert "power_state" not in result
+    # VM properties carry size/OS plus the CPU trend fields (None/[] when no
+    # metrics were supplied in `info`).
+    assert result == {
         "vm_size": "Standard_D2s_v3",
         "os_type": "Linux",
+        "cpu_avg": None,
+        "cpu_max": None,
+        "cpu_idle_days": None,
+        "cpu_series": [],
     }
 
 
