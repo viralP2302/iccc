@@ -1,0 +1,4 @@
+source_type,source_id,source_name,display_name,monthly_cost,currency,pricing_source,confidence,effective_from,effective_to,notes
+microsoft_sku,,SPE_E3,Microsoft 365 E3,,USD,finance_approved,high,,,Fill monthly cost from finance-approved pricing
+enterprise_app,,Salesforce,Salesforce Enterprise App,,USD,finance_approved,high,,,Use service principal id in source_id when available
+group_based_access,,SG-PBI-PROD-Users,Power BI access group,,USD,finance_approved,medium,,,Use group id in source_id when available

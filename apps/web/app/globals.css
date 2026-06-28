@@ -1,0 +1,53 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: 42 28% 96%;
+  --foreground: 0 0% 9%;
+  --muted: 38 18% 91%;
+  --muted-foreground: 215 13% 40%;
+  --border: 40 13% 86%;
+  --primary: 84 91% 45%;
+  --primary-foreground: 0 0% 8%;
+  --brand-graphite: #1b1b1a;
+  --brand-graphite-soft: #292927;
+  --brand-lime: #8bd80b;
+  --brand-lime-soft: #effad8;
+  --brand-stone: #f3f0e9;
+  --brand-bluegray: #b9c2d3;
+}
+
+* {
+  box-sizing: border-box;
+  border-color: hsl(var(--border));
+}
+
+html {
+  background: #f3f0e9;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: transparent;
+  color: #171717;
+  font-feature-settings: "rlig" 1, "calt" 1;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+::selection {
+  background: rgba(139, 216, 11, 0.28);
+  color: #111111;
+}
