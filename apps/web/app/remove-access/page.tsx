@@ -438,7 +438,7 @@ function RemoveAccessContent() {
                 <div className="space-y-3">
                   <div>
                     <p className="text-sm font-semibold text-slate-900">Current access snapshot for {employee.name}</p>
-                    <p className="mt-1 text-sm text-slate-500">Review the user's current applications, infrastructure access, and licenses before removing access.</p>
+                    <p className="mt-1 text-sm text-slate-500">Review the user&apos;s current applications, infrastructure access, and licenses before removing access.</p>
                   </div>
                   {loadingEntitlements ? (
                     <div className="rounded-xl border border-dashed border-gray-300 bg-slate-50 p-6 text-sm text-slate-500">
@@ -644,7 +644,7 @@ function RemovalOptionRow({ checked, onToggle, option }: { checked: boolean; onT
         ) : null}
         {!actionable ? (
           <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-            This cannot be removed directly from this flow. Ask the group owner or platform owner to remove this user's permission at the source; changing the group itself can impact other users.
+            This cannot be removed directly from this flow. Ask the group owner or platform owner to remove this user&apos;s permission at the source; changing the group itself can impact other users.
             {ownerNames || ownerEmails ? (
               <span className="mt-1 block">
                 Owner: {ownerNames || ownerEmails}

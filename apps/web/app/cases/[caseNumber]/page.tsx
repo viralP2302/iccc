@@ -40,6 +40,18 @@ export default function CaseDetailPage({ params }: { params: { caseNumber: strin
       .finally(() => setLoading(false));
   }, [params.caseNumber]);
 
+  // Computed before any early return so the hook order stays stable across
+  // renders (rules-of-hooks); guards for the not-yet-loaded / error state.
+  const relatedCases = useMemo(
+    () =>
+      caseData
+        ? allCases
+            .filter((item) => item.employee_department === caseData.employee_department && item.case_number !== caseData.case_number)
+            .slice(0, 3)
+        : [],
+    [allCases, caseData],
+  );
+
   if (loading) {
     return (
       <Card>
@@ -63,14 +75,6 @@ export default function CaseDetailPage({ params }: { params: { caseNumber: strin
       </Card>
     );
   }
-
-  const relatedCases = useMemo(
-    () =>
-      allCases
-        .filter((item) => item.employee_department === caseData.employee_department && item.case_number !== caseData.case_number)
-        .slice(0, 3),
-    [allCases, caseData.case_number, caseData.employee_department],
-  );
 
   const timeline = [
     { title: "Submitted", detail: `${caseData.requested_by_name} submitted the request`, time: formatDateTime(caseData.created_at) },

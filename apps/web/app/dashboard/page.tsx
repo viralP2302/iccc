@@ -389,7 +389,7 @@ export default function DashboardPage() {
       <div className="flex flex-col gap-2">
         <p className="text-sm font-medium text-slate-500">Manager dashboard</p>
         <h1 className="text-3xl font-semibold tracking-normal text-slate-950">Manager dashboard</h1>
-        <p className="text-base text-slate-500">Here's your team overview for today.</p>
+        <p className="text-base text-slate-500">Here&apos;s your team overview for today.</p>
       </div>
 
       {error ? (

@@ -248,7 +248,7 @@ function CpuTrendChart({ cpu, daysRunning }: { cpu: CpuTrend; daysRunning: numbe
       {idleDays != null && idleDays >= 7 ? (
         <p className="mt-3 text-xs leading-5 text-amber-200/80">
           Powered on but averaging under {IDLE_CPU_THRESHOLD}% CPU for {idleDays} straight day{idleDays === 1 ? "" : "s"}
-          {daysRunning != null ? ` (running ${daysRunning} days total)` : ""} — a strong "spun up and forgotten" signal.
+          {daysRunning != null ? ` (running ${daysRunning} days total)` : ""} — a strong &quot;spun up and forgotten&quot; signal.
         </p>
       ) : null}
     </section>

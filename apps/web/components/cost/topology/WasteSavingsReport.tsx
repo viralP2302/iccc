@@ -577,7 +577,7 @@ function ServiceBreakdown({ data, onRefresh }: { data: SubscriptionServiceBreakd
               </div>
               <span className="w-20 shrink-0 text-right text-xs font-semibold text-slate-200">{money(service.cost_usd)}</span>
               <span className="w-12 shrink-0 text-right text-[11px] text-slate-500">
-                {headline ? Math.round((service.cost_usd / headline) * 100) : 0}%
+                {liveServicesTotal ? Math.round((service.cost_usd / liveServicesTotal) * 100) : 0}%
               </span>
             </div>
           ))}
