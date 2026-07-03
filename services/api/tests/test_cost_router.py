@@ -59,7 +59,11 @@ def test_overview_with_secret_returns_range_metadata(monkeypatch):
         "last_synced": datetime.utcnow().isoformat(),
         "currency": "USD",
     }
-    monkeypatch.setattr(cost_module, "get_org_overview_from_db", lambda db: overview)
+    monkeypatch.setattr(
+        cost_module,
+        "get_org_overview_from_db",
+        lambda db, tenant_key=None: overview,
+    )
 
     client = _build_client()
     response = client.get(
