@@ -313,7 +313,7 @@ function CostOptimizationContent() {
 
   return (
     <section className="space-y-6">
-      <Tabs value={viewMode} onValueChange={(value) => selectView(value as "user" | "org")} className="space-y-6">
+      <Tabs defaultValue={viewMode} value={viewMode} onValueChange={(value) => selectView(value as "user" | "org")} className="space-y-6">
         <TabsList>
           <TabsTrigger value="org">Org View</TabsTrigger>
           <TabsTrigger value="user">User View</TabsTrigger>
