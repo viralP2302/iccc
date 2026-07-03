@@ -87,13 +87,18 @@ export type AuditActionType =
   | "access_removed"
   | "case_created"
   | "case_approved"
-  | "case_rejected";
+  | "case_rejected"
+  | "notification"
+  | "config_change"
+  | "other";
 
 export type AuditRiskLevel = "high" | "medium" | "low";
 
 export type AuditTimelineLog = {
   id: string;
   timestamp: string;
+  source: string;
+  action: string;
   action_type: AuditActionType;
   actor: string;
   target_user: string;
@@ -118,191 +123,359 @@ export type AuditStatsResponse = {
   access_removed_today: number;
   high_risk_events: number;
   pending_reviews: number;
+  sources: Record<string, number>;
 };
 
-export type AccessReviewDecision = "keep" | "revoke" | "escalate";
+// ----- Application Access Review -----
+export type AppReviewScope = "sso_enabled" | "all_applications";
+export type AppReviewDecisionValue = "approve" | "reject" | "move_group";
 
-export type AccessReviewCampaignSummary = {
+export type AppReviewOwner = {
+  display_name: string;
+  email?: string | null;
+};
+
+export type AppReviewCampaignSummary = {
   id: string;
   name: string;
-  scope_type: string;
-  scope_value: string | null;
+  app_scope: AppReviewScope;
   status: string;
-  due_date: string | null;
   created_by_email: string;
   created_by_name: string;
-  launched_at: string | null;
+  due_date: string | null;
+  app_count: number;
+  snapshot_started_at: string | null;
+  snapshot_completed_at: string | null;
+  snapshot_error: string | null;
   completed_at: string | null;
   created_at: string;
   updated_at: string;
-  assignment_count: number;
   item_count: number;
   decided_count: number;
-  revoke_count: number;
-  pending_revoke_count: number;
+  reject_count: number;
+  move_count: number;
+  pending_remediation_count: number;
   progress_pct: number;
+  enabled_app_count: number;
+  disabled_app_count: number;
+  reviewed_app_count: number;
+  pending_app_count: number;
+  flagged_app_count: number;
+  resolved_count: number;
+  sso_type_breakdown: Record<string, number>;
+  app_source_breakdown: Record<string, number>;
 };
 
-export type AccessReviewAssignmentSummary = {
+export type AppReviewItem = {
   id: string;
   campaign_id: string;
-  reviewer_email: string;
-  reviewer_name: string;
-  status: string;
-  due_at: string | null;
-  reminder_count: number;
-  last_reminded_at: string | null;
-  submitted_at: string | null;
-  reviewee_count: number;
-  item_count: number;
-  decided_count: number;
-  revoke_count: number;
-  progress_pct: number;
-};
-
-export type AccessReviewItem = {
-  id: string;
-  campaign_id: string;
-  assignment_id: string;
-  source_access_request_id: string | null;
-  reviewee_email: string;
-  reviewee_name: string;
-  application: string;
-  permission_level: string | null;
-  access_source: string;
-  last_used_at: string | null;
-  ai_suggestion: string;
-  ai_reason: string;
-  decision: AccessReviewDecision | null;
+  app_review_app_id: string;
+  principal_type: "user" | "group";
+  principal_id: string | null;
+  principal_display_name: string;
+  principal_email: string | null;
+  app_role_id: string | null;
+  app_role_name: string | null;
+  app_role_tier: "privileged" | "standard" | "default_access";
+  access_type: "direct_user" | "group_assignment";
+  assignment_id: string | null;
+  group_member_count: number | null;
+  privileged_pim: boolean;
+  decision: AppReviewDecisionValue | null;
   decision_note: string | null;
+  move_target_group: string | null;
+  approver_email: string | null;
+  approver_name: string | null;
+  decided_by_email: string | null;
   decided_at: string | null;
-  revoke_case_number: string | null;
-  revoke_executed_at: string | null;
+  remediation_case_number: string | null;
+  remediation_executed_at: string | null;
   created_at: string;
   updated_at: string;
 };
 
-export type AccessReviewCampaignDetail = AccessReviewCampaignSummary & {
-  assignments: AccessReviewAssignmentSummary[];
-  revoke_queue: AccessReviewItem[];
-};
-
-export type AccessReviewRevieweeGroup = {
-  reviewee_email: string;
-  reviewee_name: string;
+export type AppReviewAppSummary = {
+  id: string;
+  campaign_id: string;
+  sp_object_id: string;
+  app_id: string | null;
+  display_name: string;
+  sso_mode: string | null;
+  sso_type: string | null;
+  app_source: string | null;
+  account_enabled: boolean | null;
+  owners: AppReviewOwner[];
+  owner_resolved: boolean;
+  direct_user_count: number;
+  group_count: number;
   item_count: number;
   decided_count: number;
-  revoke_count: number;
-  escalate_count: number;
-  suggested_revoke_count: number;
-  items: AccessReviewItem[];
+  risk_flags: string[];
+  risk_level: string;
+  classification: AppClassification | null;
+  classification_reasons: ClassificationReason[];
+  status: string;
+  progress_pct: number;
+  removal_case_number: string | null;
 };
 
-export type AccessReviewAssignmentDetail = AccessReviewAssignmentSummary & {
-  campaign: AccessReviewCampaignSummary;
-  reviewees: AccessReviewRevieweeGroup[];
+export type AppClassification = "safe" | "flag" | "manual";
+
+export type ClassificationReason = {
+  key: string;
+  label: string;
+  severity: string;
+  outcome: string;
 };
 
-export type AccessReviewCreatePayload = {
+export type AppReviewUsageResponse = {
+  app_id: string;
+  status: string;
+  error: string | null;
+  last_by_user: Record<string, string>;
+};
+
+export type AppReviewPermissionsResponse = {
+  app_id: string;
+  status: string;
+  error: string | null;
+  delegated_scopes: string[];
+  app_permissions: Array<{ resource: string; count: number }>;
+};
+
+export type AppReviewSignInEvent = {
+  created_at: string | null;
+  success: boolean | null;
+  ip: string | null;
+  client_app: string | null;
+  device: string | null;
+  location: string | null;
+};
+
+export type AppReviewUserActivityResponse = {
+  status: string;
+  error: string | null;
+  user: {
+    id: string | null;
+    display_name: string | null;
+    email: string | null;
+    account_enabled: boolean | null;
+    created_at: string | null;
+    last_sign_in_overall: string | null;
+    last_non_interactive: string | null;
+    error: string | null;
+  } | null;
+  app_signins: {
+    status: string;
+    error: string | null;
+    count: number;
+    capped: boolean;
+    last: string | null;
+    recent: AppReviewSignInEvent[];
+  };
+  directory_roles: AppReviewRoleSection;
+  pim_eligible_roles: AppReviewRoleSection;
+};
+
+export type AppReviewRoleCapability = {
   name: string;
-  scope_type: "all" | "user" | "manager" | "group";
-  scope_value?: string | null;
-  due_date?: string | null;
-  status?: "draft" | "active" | "completed";
+  description: string | null;
+  privileged: boolean | null;
+  is_builtin: boolean | null;
+  action_count: number;
+  capabilities: string[];
+  assigned_via: string[];
 };
 
-export type AccessReviewDecisionPayload = {
+export type AppReviewRoleSection = {
+  status: string;
+  error: string | null;
+  roles: string[];
+  details: AppReviewRoleCapability[];
+};
+
+export type AppReviewAppDetail = AppReviewAppSummary & {
+  campaign: AppReviewCampaignSummary;
+  direct_users: AppReviewItem[];
+  groups: AppReviewItem[];
+};
+
+export type AppReviewCampaignDetail = AppReviewCampaignSummary & {
+  apps: AppReviewAppSummary[];
+};
+
+export type AppReviewCampaignStatus = {
+  id: string;
+  status: string;
+  app_count: number;
+  snapshot_started_at: string | null;
+  snapshot_completed_at: string | null;
+  snapshot_error: string | null;
+  built: boolean;
+};
+
+export type AppReviewMemberDecisionValue = "approve" | "make_direct" | "remove";
+
+export type AppReviewGroupMember = {
+  id: string | null;
+  display_name: string;
+  email: string | null;
+  decision: AppReviewMemberDecisionValue | null;
+  decision_note: string | null;
+  remediation_case_number: string | null;
+  approver_email: string | null;
+  approver_name: string | null;
+  decided_by_email: string | null;
+  decided_at: string | null;
+};
+
+export type AppReviewMemberDecisionResponse = {
+  member_id: string;
+  decision: AppReviewMemberDecisionValue;
+  decision_note: string | null;
+  remediation_case_number: string | null;
+  approver_email: string | null;
+  approver_name: string | null;
+  decided_by_email: string | null;
+  decided_at: string | null;
+};
+
+export type AppReviewGroupMembersResponse = {
+  item_id: string;
+  group: string;
+  status: string;
+  error: string | null;
+  count: number;
+  members: AppReviewGroupMember[];
+};
+
+export type AppReviewCreatePayload = {
+  name: string;
+  app_scope: AppReviewScope;
+  due_date?: string | null;
+};
+
+export type AppReviewDecisionPayload = {
   decisions: Array<{
     item_id: string;
-    decision: AccessReviewDecision;
+    decision: AppReviewDecisionValue;
     note?: string | null;
+    move_target_group?: string | null;
+    approver_email?: string | null;
+    approver_name?: string | null;
   }>;
 };
 
-export type SocDecision = "false_positive" | "benign_positive" | "true_positive" | "escalate";
-
-export type SocAlertListItem = {
-  id: string;
-  source_alert_id: string;
-  title: string;
-  severity: string;
-  status: string | null;
-  rule_name: string | null;
-  last_seen_at: string | null;
-  entity_count: number;
-  latest_decision: string | null;
+// --- Scheduled reviews: app catalog, schedules, runs, security rules --- //
+export type CatalogApp = {
+  sp_object_id: string;
+  app_id: string | null;
+  display_name: string;
+  sso_type: string | null;
+  app_source: string | null;
+  account_enabled: boolean | null;
 };
 
-export type SocEntity = {
-  id: string | null;
-  entity_type: string;
-  entity_value: string;
-  display_name: string | null;
-  reputation_score: number;
+export type AppCatalogResponse = {
+  synced_at: string | null;
+  count: number;
+  apps: CatalogApp[];
 };
 
-export type SocDecisionRecord = {
-  id: string;
-  decision: string;
-  notes: string | null;
-  analyst_email: string;
-  created_at: string;
-};
+export type ReviewCadence =
+  | "one_time"
+  | "every_2_days"
+  | "monthly"
+  | "every_3_months"
+  | "every_6_months"
+  | "yearly";
 
-export type SocAlertDetail = SocAlertListItem & {
-  tenant_id: string;
-  description: string | null;
-  sentinel_incident_id: string | null;
-  rule_id: string | null;
-  mitre_tactics: string[];
-  normalized_summary: string;
-  entities: SocEntity[];
-  latest_triage: {
-    id: string;
-    recommendation: string;
-    confidence: string;
-    openclaw_explanation: string;
-    safety_gates: Array<{ key: string; label: string; triggered: boolean; detail: string }>;
-    iam_context: Record<string, unknown>;
-    created_at: string;
-  } | null;
-  decisions: SocDecisionRecord[];
-};
-
-export type SocAnalyzeResponse = {
-  triage_run_id: string;
-  recommendation: string;
-  confidence: string;
-  openclaw_explanation: string;
-  safety_gates: Array<{ key: string; label: string; triggered: boolean; detail: string }>;
-  similar_alerts: Array<{
-    alert_id: string;
-    title: string;
-    severity: string;
-    rule_name: string | null;
-    similarity_score: number;
-    structured_match_score: number;
-    prior_decision: string | null;
-    prior_notes: string | null;
-    last_seen_at: string | null;
-  }>;
-  iam_context: Record<string, unknown>;
-};
-
-export type SocStats = {
-  total_alerts: number;
-  high_severity_open: number;
-  decisions_recorded: number;
-  false_positive_rate: number;
-  rules_seen: number;
-};
-
-export type SocSyncResponse = {
+export type NotificationChannelResult = {
   ok: boolean;
-  imported: number;
-  updated: number;
-  skipped: number;
   message: string;
+};
+
+export type ReviewScheduleTestNotifyResult = {
+  owner_email: string;
+  teams: NotificationChannelResult;
+  email: NotificationChannelResult;
+};
+
+export type ReviewScheduleRun = {
+  id: string;
+  campaign_id: string | null;
+  trigger_type: string;
+  triggered_at: string;
+  status: string;
+  safe_count: number;
+  flag_count: number;
+  manual_count: number;
+  error: string | null;
+};
+
+export type ReviewScheduleApp = {
+  sp_object_id: string;
+  app_id: string | null;
+  display_name: string;
+};
+
+export type ReviewScheduleSummary = {
+  id: string;
+  name: string;
+  owner_email: string;
+  owner_name: string;
+  cadence: ReviewCadence;
+  start_date: string;
+  next_run_at: string | null;
+  last_run_at: string | null;
+  status: string;
+  app_count: number;
+  run_count: number;
+  completed_run_count: number;
+  created_by_email: string;
+  created_by_name: string;
+  created_at: string;
+  latest_run: ReviewScheduleRun | null;
+};
+
+export type ReviewScheduleDetail = ReviewScheduleSummary & {
+  apps: ReviewScheduleApp[];
+  runs: ReviewScheduleRun[];
+};
+
+export type ReviewScheduleCreatePayload = {
+  name: string;
+  owner_email: string;
+  owner_name: string;
+  cadence: ReviewCadence;
+  start_date: string;
+  apps: ReviewScheduleApp[];
+};
+
+export type ReviewScheduleUpdatePayload = {
+  name?: string;
+  status?: "active" | "paused" | "completed";
+  cadence?: ReviewCadence;
+};
+
+export type SecurityRule = {
+  id: string;
+  key: string;
+  label: string;
+  description: string | null;
+  enabled: boolean;
+  severity: "high" | "medium" | "low";
+  outcome: "flag" | "manual" | "safe";
+  threshold: number | null;
+  updated_by_email: string | null;
+  updated_at: string;
+};
+
+export type SecurityRuleUpdatePayload = {
+  enabled?: boolean;
+  severity?: "high" | "medium" | "low";
+  outcome?: "flag" | "manual" | "safe";
+  threshold?: number | null;
 };
 
 export type NotificationItem = {
@@ -417,6 +590,21 @@ export type RemovalOption = {
   included_services: Array<Record<string, unknown>>;
   consumed_units: number | null;
   prepaid_units: Record<string, unknown> | null;
+  last_used_at: string | null;
+  days_inactive: number | null;
+  usage_status: "active" | "dormant" | "unknown";
+  usage_source: string | null;
+  usage_note: string | null;
+  revoke_priority: "high" | "medium" | "low";
+};
+
+export type RemovalUsageMeta = {
+  available: boolean;
+  source: string | null;
+  message: string | null;
+  lookback_days: number;
+  dormant_threshold_days: number;
+  dormant_count: number;
 };
 
 export type UserRemovalOptions = {
@@ -429,6 +617,12 @@ export type UserRemovalOptions = {
     license_bundle: number;
     infrastructure_access: number;
   };
+  usage?: RemovalUsageMeta | null;
+};
+
+export type GraphCapabilities = {
+  token_acquired: boolean;
+  capabilities: Record<string, { available: boolean; message: string | null }>;
 };
 
 export type EntitlementSourceType = "direct_app_assignment" | "group_membership" | "license_bundle" | "directory_role" | "platform_access";
@@ -531,6 +725,7 @@ export type UserCostOptimization = {
 
 export type InfrastructureCostSubscription = {
   subscription_id: string;
+  tenant_key?: string;
   name: string;
   state: string;
   product_group: string;
@@ -549,6 +744,7 @@ export type InfrastructureCostSubscription = {
   waste_reason: string | null;
   potential_savings?: number | null;
   waste_resource_count?: number | null;
+  enrollment_account_name?: string | null;
   owner_email?: string | null;
   notes?: string | null;
   tagged_by?: string | null;
@@ -585,9 +781,23 @@ export type InfrastructureCostOverview = {
   range_label?: string;
   range_start?: string;
   range_end?: string;
+  range_category?: "billing" | "usage";
   data_source?: "cache" | "azure_live" | "cache_stale";
   is_custom_range?: boolean;
   throttled?: boolean;
+};
+
+export type CostTenant = {
+  key: string;
+  label: string;
+  is_primary: boolean;
+  subscription_count: number;
+};
+
+export type CostTenantList = {
+  tenants: CostTenant[];
+  multi_tenant: boolean;
+  primary_key: string;
 };
 
 export type CostTrendInsights = {
@@ -608,6 +818,67 @@ export type OrgCostTrend = {
   currency: string;
 };
 
+export type GpuInventoryItem = {
+  resource_id: string;
+  name: string;
+  subscription_id: string;
+  subscription_name: string;
+  location: string | null;
+  vm_size: string | null;
+  power_state: string | null;
+  is_running: boolean;
+  is_idle: boolean;
+  idle_reason: string | null;
+  cost_mtd: number;
+  cpu_avg_30d: number | null;
+  days_idle: number | null;
+};
+
+export type GpuMeterSpend =
+  | { available: false }
+  | {
+      available: true;
+      true_total_usd: number;
+      inventory_total_usd: number;
+      unattributed_usd: number;
+      by_subscription: Array<{ subscription: string; cost_usd: number }>;
+      by_meter: Array<{ meter: string; cost_usd: number }>;
+    };
+
+export type GpuInventory = {
+  items: GpuInventoryItem[];
+  total_cost_usd: number;
+  gpu_vm_count: number;
+  running_count: number;
+  idle_count: number;
+  idle_cost_usd: number;
+  subscription_count: number;
+  by_region: Array<{ region: string; cost_usd: number }>;
+  by_subscription: Array<{ subscription: string; cost_usd: number }>;
+  meter_spend?: GpuMeterSpend;
+  currency: string;
+};
+
+export type SaaSPurchase = {
+  id: string;
+  name: string;
+  publisher_id?: string | null;
+  offer_id?: string | null;
+  plan_id?: string | null;
+  status?: string | null;
+  term_unit?: string | null;
+  term_start?: string | null;
+  term_end?: string | null;
+  auto_renew?: boolean | null;
+  payment_channel?: string | null;
+  is_free_trial?: boolean | null;
+  quantity?: number | null;
+  created?: string | null;
+  last_modified?: string | null;
+  resource_group?: string | null;
+  cost_mtd?: number | null;
+};
+
 export type InfrastructureCostSubscriptionDetail = {
   subscription: InfrastructureCostSubscription;
   trend: Array<{ billing_period: string; cost_usd: number }>;
@@ -623,10 +894,12 @@ export type InfrastructureCostSubscriptionDetail = {
     warnings: string[];
   };
   service_breakdown: Array<{ service_name: string; cost_usd: number }>;
+  saas_purchases?: SaaSPurchase[];
   sync_warning?: string | null;
   range_label?: string;
   range_start?: string;
   range_end?: string;
+  range_category?: "billing" | "usage";
   data_source?: "cache" | "azure_live" | "cache_stale";
   is_custom_range?: boolean;
 };
@@ -657,7 +930,12 @@ export type SubscriptionServiceBreakdown = {
   data_source: "cache" | "azure_live" | "cache_stale";
   throttled: boolean;
   fetched_at: string;
-  services: Array<{ service_name: string; cost_usd: number }>;
+  services: Array<{
+    service_name: string;
+    cost_usd: number;
+    meters?: Array<{ meter: string; cost_usd: number }>;
+  }>;
+  charge_types?: Array<{ charge_type: string; cost_usd: number }>;
 };
 
 export type InfrastructureCostSyncStatus = {
@@ -1155,6 +1433,7 @@ export const api = {
     search?: string;
     action_type?: string;
     risk_level?: string;
+    source?: string;
     date_from?: string;
     date_to?: string;
   }) => {
@@ -1164,69 +1443,109 @@ export const api = {
     if (params?.search) searchParams.set("search", params.search);
     if (params?.action_type) searchParams.set("action_type", params.action_type);
     if (params?.risk_level) searchParams.set("risk_level", params.risk_level);
+    if (params?.source) searchParams.set("source", params.source);
     if (params?.date_from) searchParams.set("date_from", params.date_from);
     if (params?.date_to) searchParams.set("date_to", params.date_to);
     const query = searchParams.toString();
     return apiFetch<AuditLogsResponse>(`/api/audit/logs${query ? `?${query}` : ""}`);
   },
   getAuditStats: () => apiFetch<AuditStatsResponse>("/api/audit/stats"),
-  getAccessReviewCampaigns: () => apiFetch<AccessReviewCampaignSummary[]>("/api/access-reviews/campaigns"),
-  createAccessReviewCampaign: (payload: AccessReviewCreatePayload) =>
-    apiFetch<AccessReviewCampaignDetail>("/api/access-reviews/campaigns", {
+  // ----- Application Access Review -----
+  getAppReviewCampaigns: () => apiFetch<AppReviewCampaignSummary[]>("/api/app-reviews/campaigns"),
+  createAppReviewCampaign: (payload: AppReviewCreatePayload) =>
+    apiFetch<AppReviewCampaignSummary>("/api/app-reviews/campaigns", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  getAccessReviewCampaign: (campaignId: string) =>
-    apiFetch<AccessReviewCampaignDetail>(`/api/access-reviews/campaigns/${campaignId}`),
-  executeAccessReviewRevokes: (campaignId: string) =>
-    apiFetch<{ campaign: AccessReviewCampaignDetail; created_cases: string[] }>(`/api/access-reviews/campaigns/${campaignId}/execute`, {
+  getAppReviewCampaign: (campaignId: string) =>
+    apiFetch<AppReviewCampaignDetail>(`/api/app-reviews/campaigns/${campaignId}`),
+  getAppReviewCampaignStatus: (campaignId: string) =>
+    apiFetch<AppReviewCampaignStatus>(`/api/app-reviews/campaigns/${campaignId}/status`),
+  getAppReviewApp: (campaignId: string, appId: string) =>
+    apiFetch<AppReviewAppDetail>(`/api/app-reviews/campaigns/${campaignId}/apps/${appId}`),
+  getAppReviewGroupMembers: (campaignId: string, itemId: string) =>
+    apiFetch<AppReviewGroupMembersResponse>(`/api/app-reviews/campaigns/${campaignId}/items/${itemId}/members`),
+  submitAppReviewMemberDecision: (
+    campaignId: string,
+    itemId: string,
+    payload: {
+      member_id: string;
+      member_display_name: string;
+      member_email: string | null;
+      decision: AppReviewMemberDecisionValue;
+      note?: string | null;
+      approver_email?: string | null;
+      approver_name?: string | null;
+    },
+  ) =>
+    apiFetch<AppReviewMemberDecisionResponse>(
+      `/api/app-reviews/campaigns/${campaignId}/items/${itemId}/members/decision`,
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  getAppReviewAppUsage: (campaignId: string, appId: string) =>
+    apiFetch<AppReviewUsageResponse>(`/api/app-reviews/campaigns/${campaignId}/apps/${appId}/usage`),
+  getAppReviewAppPermissions: (campaignId: string, appId: string) =>
+    apiFetch<AppReviewPermissionsResponse>(`/api/app-reviews/campaigns/${campaignId}/apps/${appId}/permissions`),
+  getAppReviewUserActivity: (campaignId: string, appId: string, principalId: string) =>
+    apiFetch<AppReviewUserActivityResponse>(
+      `/api/app-reviews/campaigns/${campaignId}/apps/${appId}/users/${principalId}/activity`,
+    ),
+  removeAppReviewApp: (campaignId: string, appId: string) =>
+    apiFetch<{ app: AppReviewAppSummary; case_number: string }>(`/api/app-reviews/campaigns/${campaignId}/apps/${appId}/remove`, {
       method: "POST",
     }),
-  deleteAccessReviewCampaign: (campaignId: string) =>
-    apiFetch<{ ok: boolean; deleted_id: string }>(`/api/access-reviews/campaigns/${campaignId}`, {
+  submitAppReviewDecisions: (campaignId: string, payload: AppReviewDecisionPayload) =>
+    apiFetch<{ campaign: AppReviewCampaignSummary; updated_count: number }>(`/api/app-reviews/campaigns/${campaignId}/decisions`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  executeAppReviewRemediations: (campaignId: string) =>
+    apiFetch<{ campaign: AppReviewCampaignDetail; created_cases: string[] }>(`/api/app-reviews/campaigns/${campaignId}/execute`, {
+      method: "POST",
+    }),
+  deleteAppReviewCampaign: (campaignId: string) =>
+    apiFetch<{ ok: boolean; deleted_id: string }>(`/api/app-reviews/campaigns/${campaignId}`, {
       method: "DELETE",
     }),
-  getMyAccessReviews: () => apiFetch<AccessReviewAssignmentSummary[]>("/api/access-reviews/my-reviews"),
-  getAccessReviewAssignment: (assignmentId: string) =>
-    apiFetch<AccessReviewAssignmentDetail>(`/api/access-reviews/assignments/${assignmentId}`),
-  submitAccessReviewDecisions: (assignmentId: string, payload: AccessReviewDecisionPayload) =>
-    apiFetch<{ assignment: AccessReviewAssignmentDetail; updated_count: number }>(`/api/access-reviews/assignments/${assignmentId}/decisions`, {
+  // ----- Scheduled reviews: app catalog -----
+  getAppCatalog: () => apiFetch<AppCatalogResponse>("/api/app-reviews/catalog"),
+  refreshAppCatalog: () =>
+    apiFetch<{ status: string }>("/api/app-reviews/catalog/refresh", { method: "POST" }),
+  // ----- Scheduled reviews: schedules -----
+  listReviewSchedules: () => apiFetch<ReviewScheduleSummary[]>("/api/app-reviews/schedules"),
+  createReviewSchedule: (payload: ReviewScheduleCreatePayload) =>
+    apiFetch<ReviewScheduleDetail>("/api/app-reviews/schedules", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  remindAccessReviewAssignment: (assignmentId: string) =>
-    apiFetch<{ assignment: AccessReviewAssignmentSummary; delivered: boolean; message: string }>(`/api/access-reviews/assignments/${assignmentId}/remind`, {
-      method: "POST",
-    }),
-  seedAccessReviewDemo: () =>
-    apiFetch<{ ok: boolean; campaign_id: string | null; message: string }>("/api/access-reviews/demo/seed", {
-      method: "POST",
-    }),
-  getSocStats: () => apiFetch<SocStats>("/api/soc-triage/stats"),
-  getSocAlerts: (params?: { severity?: string; rule?: string; entity?: string; decision?: string }) => {
-    const searchParams = new URLSearchParams();
-    if (params?.severity && params.severity !== "all") searchParams.set("severity", params.severity);
-    if (params?.rule) searchParams.set("rule", params.rule);
-    if (params?.entity) searchParams.set("entity", params.entity);
-    if (params?.decision && params.decision !== "all") searchParams.set("decision", params.decision);
-    const query = searchParams.toString();
-    return apiFetch<{ alerts: SocAlertListItem[]; total: number; sample_mode: boolean }>(`/api/soc-triage/alerts${query ? `?${query}` : ""}`);
-  },
-  getSocAlert: (alertId: string) => apiFetch<SocAlertDetail>(`/api/soc-triage/alerts/${alertId}`),
-  syncSocAlerts: (payload: { lookback_hours?: number; limit?: number }, sentinelToken?: string) =>
-    apiFetch<SocSyncResponse>("/api/soc-triage/sync", {
-      method: "POST",
-      headers: sentinelToken ? { "X-Sentinel-Token": sentinelToken } : undefined,
+  getReviewSchedule: (scheduleId: string) =>
+    apiFetch<ReviewScheduleDetail>(`/api/app-reviews/schedules/${scheduleId}`),
+  updateReviewSchedule: (scheduleId: string, payload: ReviewScheduleUpdatePayload) =>
+    apiFetch<ReviewScheduleDetail>(`/api/app-reviews/schedules/${scheduleId}`, {
+      method: "PATCH",
       body: JSON.stringify(payload),
     }),
-  seedSocSample: () => apiFetch<SocSyncResponse>("/api/soc-triage/sample", { method: "POST" }),
-  analyzeSocAlert: (alertId: string) =>
-    apiFetch<SocAnalyzeResponse>(`/api/soc-triage/alerts/${alertId}/analyze`, {
+  deleteReviewSchedule: (scheduleId: string) =>
+    apiFetch<{ ok: boolean; deleted_id: string }>(`/api/app-reviews/schedules/${scheduleId}`, {
+      method: "DELETE",
+    }),
+  runReviewScheduleNow: (scheduleId: string) =>
+    apiFetch<{ run: ReviewScheduleRun }>(`/api/app-reviews/schedules/${scheduleId}/run-now`, {
       method: "POST",
     }),
-  recordSocDecision: (alertId: string, payload: { decision: SocDecision; notes?: string | null; triage_run_id?: string | null }) =>
-    apiFetch<SocDecisionRecord>(`/api/soc-triage/alerts/${alertId}/decision`, {
+  sendReviewScheduleTestNotification: (scheduleId: string) =>
+    apiFetch<ReviewScheduleTestNotifyResult>(`/api/app-reviews/schedules/${scheduleId}/test-notification`, {
       method: "POST",
+    }),
+  // Direct download URL for a completed run's per-app results (CSV). The endpoint
+  // forces a file download via Content-Disposition, so a plain anchor works.
+  reviewCampaignExportUrl: (campaignId: string) =>
+    `${API_BASE}/api/app-reviews/campaigns/${campaignId}/export`,
+  // ----- Security checklist -----
+  getSecurityRules: () => apiFetch<SecurityRule[]>("/api/security-rules"),
+  updateSecurityRule: (ruleId: string, payload: SecurityRuleUpdatePayload) =>
+    apiFetch<SecurityRule>(`/api/security-rules/${ruleId}`, {
+      method: "PATCH",
       body: JSON.stringify(payload),
     }),
   getNotifications: (userEmail: string, limit = 20) =>
@@ -1236,18 +1555,31 @@ export const api = {
   getUserEntitlements: (email: string) => apiFetch<UserEntitlements>(`/api/users/${encodeURIComponent(email)}/entitlements`),
   getUserEntitlementSources: (email: string) => apiFetch<UserEntitlementSources>(`/api/users/${encodeURIComponent(email)}/entitlement-sources`),
   getUserRemovalOptions: (email: string) => apiFetch<UserRemovalOptions>(`/api/users/${encodeURIComponent(email)}/removal-options`),
+  getGraphCapabilities: () => apiFetch<GraphCapabilities>(`/api/graph/capabilities`),
   getUserCostOptimization: (email: string, inactiveDays = 30) =>
     apiFetch<UserCostOptimization>(`/api/cost-optimization/users/${encodeURIComponent(email)}?inactive_days=${inactiveDays}`),
-  getInfrastructureCostOverview: (options?: { force?: boolean; range?: string; fromDate?: string; toDate?: string }) => {
+  getInfrastructureCostOverview: (options?: { force?: boolean; range?: string; fromDate?: string; toDate?: string; tenant?: string }) => {
     const searchParams = new URLSearchParams();
     if (options?.force) searchParams.set("force", "true");
     if (options?.range) searchParams.set("range", options.range);
     if (options?.fromDate) searchParams.set("from_date", options.fromDate);
     if (options?.toDate) searchParams.set("to_date", options.toDate);
+    if (options?.tenant) searchParams.set("tenant", options.tenant);
     const query = searchParams.toString();
     return appFetch<InfrastructureCostOverview>(`/api/cost/overview${query ? `?${query}` : ""}`);
   },
+  getCostTenants: () => appFetch<CostTenantList>(`/api/cost/tenants`),
   getOrgCostTrend: (months = 6) => appFetch<OrgCostTrend>(`/api/cost/trend?months=${months}`),
+  backfillCostHistory: (months = 13) =>
+    appFetch<{ status: string; detail: string }>(`/api/cost/backfill-history?months=${months}`, {
+      method: "POST",
+    }),
+  runCostAnomalyCheck: () =>
+    appFetch<{ detected: boolean; detail?: string; change_amount?: number; change_percent?: number; teams_sent?: boolean }>(
+      `/api/cost/anomaly-check`,
+      { method: "POST" },
+    ),
+  getGpuInventory: () => appFetch<GpuInventory>(`/api/cost/gpu-inventory`),
   getInfrastructureSubscriptions: (filters?: { product_group?: string; environment?: string; state?: string }) => {
     const searchParams = new URLSearchParams();
     if (filters?.product_group) searchParams.set("product_group", filters.product_group);

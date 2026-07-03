@@ -68,11 +68,17 @@ def test_fetch_resource_detail_vm(monkeypatch):
                 "hardwareProfile": {"vmSize": "Standard_D2s_v3"},
                 "storageProfile": {"osDisk": {"osType": "Linux"}},
                 "instanceView": {"statuses": [{"code": "PowerState/running"}]},
+                "licenseType": None,
             }
         },
     )
     detail = acs.fetch_resource_detail("/sub/x/vm/v1", "Microsoft.Compute/virtualMachines", "tok")
-    assert detail == {"power_state": "Running", "vm_size": "Standard_D2s_v3", "os_type": "Linux"}
+    assert detail == {
+        "power_state": "Running",
+        "vm_size": "Standard_D2s_v3",
+        "os_type": "Linux",
+        "license_type": None,
+    }
 
 
 def test_fetch_resource_detail_unknown_type_returns_empty(monkeypatch):
@@ -95,16 +101,36 @@ def test_properties_for_vm_drops_power_state():
     result = _properties_for("Microsoft.Compute/virtualMachines", info)
     # power_state is a first-class column, never persisted into properties.
     assert "power_state" not in result
-    # VM properties carry size/OS plus the CPU trend fields (None/[] when no
-    # metrics were supplied in `info`).
+    # VM properties carry size/OS, license/Hybrid-Benefit, plus CPU trend fields
+    # (None/[] when no metrics were supplied in `info`).
     assert result == {
         "vm_size": "Standard_D2s_v3",
         "os_type": "Linux",
+        "license_type": None,
+        "hybrid_benefit": "n/a",  # plain Linux, no BYOS -> AHB doesn't apply
         "cpu_avg": None,
         "cpu_max": None,
         "cpu_idle_days": None,
         "cpu_series": [],
     }
+
+
+def test_hybrid_benefit_windows_without_ahb_is_savings_opportunity():
+    info = {"vm_size": "Standard_D4s_v5", "os_type": "Windows", "license_type": None}
+    result = _properties_for("Microsoft.Compute/virtualMachines", info)
+    assert result["hybrid_benefit"] == "not_enabled"
+
+
+def test_hybrid_benefit_windows_with_ahb_enabled():
+    info = {"vm_size": "Standard_D4s_v5", "os_type": "Windows", "license_type": "Windows_Server"}
+    result = _properties_for("Microsoft.Compute/virtualMachines", info)
+    assert result["hybrid_benefit"] == "enabled"
+
+
+def test_hybrid_benefit_linux_byos():
+    info = {"vm_size": "Standard_D4s_v5", "os_type": "Linux", "license_type": "RHEL_BYOS"}
+    result = _properties_for("Microsoft.Compute/virtualMachines", info)
+    assert result["hybrid_benefit"] == "byos"
 
 
 def test_properties_for_none_or_unknown():

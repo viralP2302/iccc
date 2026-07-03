@@ -156,6 +156,28 @@ function ConfigSection({ resource }: { resource: TopologyResource }) {
   } else if (type.includes("virtualmachines")) {
     if (props.vm_size != null) rows.push({ label: "Size", value: String(props.vm_size) });
     if (props.os_type != null) rows.push({ label: "OS", value: String(props.os_type) });
+    const hb = props.hybrid_benefit ? String(props.hybrid_benefit) : null;
+    if (hb === "not_enabled") {
+      rows.push({
+        label: "Hybrid Benefit",
+        value: (
+          <span className="rounded border border-amber-400/40 bg-amber-400/10 px-1.5 py-px text-[11px] font-semibold text-amber-300">
+            Not enabled — Windows licensing not optimized
+          </span>
+        ),
+      });
+    } else if (hb === "enabled") {
+      rows.push({
+        label: "Hybrid Benefit",
+        value: (
+          <span className="rounded border border-emerald-400/30 bg-emerald-400/10 px-1.5 py-px text-[11px] font-semibold text-emerald-300">
+            Enabled
+          </span>
+        ),
+      });
+    } else if (hb === "byos") {
+      rows.push({ label: "Licensing", value: "BYOS (bring-your-own Linux subscription)" });
+    }
   }
 
   if (!rows.length) return null;

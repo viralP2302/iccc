@@ -398,53 +398,6 @@ async def _run_generic_mcp_tool(name: str, payload: dict[str, Any]) -> str:
     )
 
 
-@mcp.tool(name="soc-list-alerts", description=TOOL_DESCRIPTIONS["soc-list-alerts"])
-async def soc_list_alerts(
-    tenant_id: str | None = None,
-    severity: str | None = None,
-    rule: str | None = None,
-    entity: str | None = None,
-    decision: str | None = None,
-) -> str:
-    return await _run_generic_mcp_tool(
-        "soc-list-alerts",
-        {
-            "tenant_id": tenant_id,
-            "severity": severity,
-            "rule": rule,
-            "entity": entity,
-            "decision": decision,
-        },
-    )
-
-
-@mcp.tool(name="soc-similar-alerts", description=TOOL_DESCRIPTIONS["soc-similar-alerts"])
-async def soc_similar_alerts(tenant_id: str | None = None, alert_id: str | None = None) -> str:
-    return await _run_generic_mcp_tool("soc-similar-alerts", {"tenant_id": tenant_id, "alert_id": alert_id})
-
-
-@mcp.tool(name="soc-record-decision", description=TOOL_DESCRIPTIONS["soc-record-decision"])
-async def soc_record_decision(
-    tenant_id: str | None = None,
-    alert_id: str | None = None,
-    analyst_email: str | None = None,
-    decision: str | None = None,
-    notes: str | None = None,
-    triage_run_id: str | None = None,
-) -> str:
-    return await _run_generic_mcp_tool(
-        "soc-record-decision",
-        {
-            "tenant_id": tenant_id,
-            "alert_id": alert_id,
-            "analyst_email": analyst_email,
-            "decision": decision,
-            "notes": notes,
-            "triage_run_id": triage_run_id,
-        },
-    )
-
-
 mcp_starlette_app = mcp.streamable_http_app()
 mcp_session_manager = mcp.session_manager
 mcp_http_app = IAMSecretASGIApp(mcp_starlette_app)

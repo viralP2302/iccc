@@ -468,7 +468,7 @@ export default function DashboardPage() {
           value={dashboardData.stats.pending_approvals}
           helper="Waiting on manager"
           tone={dashboardData.stats.pending_approvals > 0 ? "text-orange-600" : "text-slate-950"}
-          onClick={() => router.push("/approvals")}
+          onClick={() => router.push("/cases?tab=approvals")}
         />
       </div>
 

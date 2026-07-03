@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app import crud
 from app.config import settings
 from app.database import SessionLocal, get_db
 from app.models import (
@@ -26,10 +27,14 @@ from app.models import (
 )
 from app.services.azure_cost_service import (
     CostManagementThrottled,
+    backfill_cost_history,
+    fetch_saas_purchases,
     fetch_subscription_cost_timeseries,
     fetch_subscription_service_breakdown,
     get_azure_mgmt_token,
+    fetch_org_gpu_meter_spend,
     get_cost_trend,
+    get_gpu_inventory,
     get_org_cost_trend,
     get_org_overview_from_db,
     get_org_overview_live,
@@ -39,6 +44,7 @@ from app.services.azure_cost_service import (
     run_cost_sync,
 )
 from app.services import loganalytics_service
+from app.services.cost_anomaly_service import detect_and_alert as detect_cost_anomaly
 from app.services.topology_sync import refresh_single_resource, run_topology_sync
 
 
@@ -59,10 +65,33 @@ def verify_cost_secret(key: str | None = Security(API_KEY_HEADER)) -> str:
     return key
 
 
+def _resolve_tenant_key(tenant: str | None) -> str | None:
+    """Validate an optional ?tenant= filter against configured tenant keys.
+
+    None / "all" means no filter (every tenant). An unknown key falls back to
+    the primary tenant so a stale UI selection can never leak another tenant's
+    data or error out.
+    """
+    if not tenant or tenant == "all":
+        return None
+    valid = {str(t["key"]) for t in settings.cost_tenants}
+    if tenant in valid:
+        return tenant
+    return settings.azure_primary_tenant_key
+
+
 def _run_sync_background(triggered_by: str) -> None:
     db = SessionLocal()
     try:
         run_cost_sync(db, triggered_by=triggered_by)
+    finally:
+        db.close()
+
+
+def _run_backfill_background(months: int) -> None:
+    db = SessionLocal()
+    try:
+        backfill_cost_history(db, months=months)
     finally:
         db.close()
 
@@ -87,6 +116,15 @@ def _previous_month_range(today: date) -> tuple[date, date]:
     return _month_start(last_previous_month), last_previous_month
 
 
+def _months_back_start(today: date, months: int) -> date:
+    """First day of the calendar month ``months`` before the current month."""
+    year, month = today.year, today.month - months
+    while month <= 0:
+        month += 12
+        year -= 1
+    return date(year, month, 1)
+
+
 def _parse_date(value: str | None, field_name: str) -> date:
     if not value:
         raise HTTPException(status_code=422, detail=f"{field_name} is required for custom range")
@@ -99,19 +137,28 @@ def _parse_date(value: str | None, field_name: str) -> date:
 def _resolve_cost_range(range_value: str, from_date: str | None, to_date: str | None) -> dict[str, Any]:
     today = datetime.utcnow().date()
     normalized = (range_value or "billing_month_to_date").strip().lower()
+    # "billing" = aligned to Azure billing/invoice boundaries (whole calendar months).
+    # "usage"   = ad-hoc rolling/custom usage windows, not tied to an invoice period.
+    category = "billing"
     if normalized == "billing_month_to_date":
         start, end, label = _month_start(today), today, "Billing month to date"
     elif normalized == "last_full_month":
         start, end = _previous_month_range(today)
         label = "Last full month"
+    elif normalized in ("last_3_full_months", "last_3_months"):
+        # Calendar-accurate: first day of 3 months ago -> last day of last full month.
+        normalized = "last_3_full_months"
+        start = _months_back_start(today, 3)
+        end = _previous_month_range(today)[1]
+        label = "Last 3 full months"
     elif normalized == "last_30_days":
         start, end, label = today - timedelta(days=29), today, "Last 30 days"
-    elif normalized == "last_3_months":
-        start, end, label = today - timedelta(days=89), today, "Last 3 months"
+        category = "usage"
     elif normalized == "custom":
         start, end, label = _parse_date(from_date, "from_date"), _parse_date(to_date, "to_date"), ""
+        category = "usage"
     else:
-        raise HTTPException(status_code=422, detail="range must be billing_month_to_date, last_full_month, last_30_days, last_3_months, or custom")
+        raise HTTPException(status_code=422, detail="range must be billing_month_to_date, last_full_month, last_3_full_months, last_30_days, or custom")
 
     if start > end:
         raise HTTPException(status_code=422, detail="from_date must be before or equal to to_date")
@@ -126,6 +173,7 @@ def _resolve_cost_range(range_value: str, from_date: str | None, to_date: str | 
         "end": end,
         "label": label or f"{start.strftime('%b %d')} - {end.strftime('%b %d')}",
         "is_custom_range": normalized != "billing_month_to_date",
+        "category": category,
     }
 
 
@@ -135,6 +183,7 @@ def _attach_range_metadata(overview: dict[str, Any], resolved_range: dict[str, A
         "range_label": resolved_range["label"],
         "range_start": resolved_range["start"].isoformat(),
         "range_end": resolved_range["end"].isoformat(),
+        "range_category": resolved_range.get("category", "billing"),
         "data_source": data_source,
         "is_custom_range": resolved_range["is_custom_range"],
     }
@@ -201,8 +250,10 @@ def cost_overview(
     range_value: str = Query(default="billing_month_to_date", alias="range"),
     from_date: str | None = Query(default=None),
     to_date: str | None = Query(default=None),
+    tenant: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    tenant_key = _resolve_tenant_key(tenant)
     resolved_range = _resolve_cost_range(range_value, from_date, to_date)
     if resolved_range["is_custom_range"]:
         overview, source = _custom_range_overview(resolved_range, force, db)
@@ -217,7 +268,7 @@ def cost_overview(
     # scheduled batch job). A page load never calls Azure. Only an explicit
     # force-refresh triggers a live sync, and that runs in the background so the
     # request returns immediately while the UI polls /sync/status.
-    overview = get_org_overview_from_db(db)
+    overview = get_org_overview_from_db(db, tenant_key=tenant_key)
     cache_age = _cache_age_minutes(overview.get("last_synced"))
 
     now = datetime.utcnow()
@@ -250,6 +301,34 @@ def cost_overview(
     return {**_attach_range_metadata(overview, resolved_range, "cache"), "cache_age_minutes": cache_age, "syncing": syncing}
 
 
+@router.get("/tenants", dependencies=[Depends(verify_cost_secret)])
+def cost_tenants(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """List configured Azure tenants for the cost UI switcher.
+
+    Returns each configured tenant (primary first) with how many active
+    subscriptions it currently has data for. A tenant with zero subscriptions
+    (e.g. the dev tenant before its first sync) is still listed so the user can
+    see it's configured but not yet populated."""
+    configured = settings.cost_tenants
+    counts = dict(
+        db.query(SubscriptionRegistry.tenant_key, func.count(SubscriptionRegistry.subscription_id))
+        .filter(SubscriptionRegistry.is_active.is_(True))
+        .group_by(SubscriptionRegistry.tenant_key)
+        .all()
+    )
+    primary_key = settings.azure_primary_tenant_key
+    tenants = [
+        {
+            "key": str(t["key"]),
+            "label": str(t["label"]),
+            "is_primary": str(t["key"]) == primary_key,
+            "subscription_count": int(counts.get(str(t["key"]), 0)),
+        }
+        for t in configured
+    ]
+    return {"tenants": tenants, "multi_tenant": len(tenants) > 1, "primary_key": primary_key}
+
+
 @router.get("/trend", dependencies=[Depends(verify_cost_secret)])
 def org_cost_trend(
     months: int = Query(default=6, ge=2, le=24),
@@ -267,6 +346,126 @@ def org_cost_trend(
         "insights": get_org_trend_insights(current_cost, db),
         "currency": overview.get("currency", "USD"),
     }
+
+
+# Org-wide GPU meter spend is a single live Cost Management call, so cache it
+# briefly (per worker) and fall back to the last good value on a throttle.
+_GPU_METER_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_GPU_METER_CACHE_LOCK = threading.Lock()
+_GPU_METER_CACHE_KEY = "org"
+
+
+def _gpu_meter_cache_get() -> dict[str, Any] | None:
+    ttl_seconds = max(float(settings.cost_history_ttl_hours), 0.0) * 3600.0
+    with _GPU_METER_CACHE_LOCK:
+        entry = _GPU_METER_CACHE.get(_GPU_METER_CACHE_KEY)
+        if not entry:
+            return None
+        ts, payload = entry
+        if time.monotonic() - ts > ttl_seconds:
+            return None
+        return payload
+
+
+def _gpu_meter_cache_set(payload: dict[str, Any]) -> None:
+    with _GPU_METER_CACHE_LOCK:
+        _GPU_METER_CACHE[_GPU_METER_CACHE_KEY] = (time.monotonic(), payload)
+
+
+def _gpu_meter_spend(force: bool) -> dict[str, Any] | None:
+    """Cached, throttle-safe org GPU meter spend. Returns None when no org scope
+    is configured; serves stale cache on a 429."""
+    if not force:
+        cached = _gpu_meter_cache_get()
+        if cached is not None:
+            return cached
+    try:
+        token = get_azure_mgmt_token()
+        result = fetch_org_gpu_meter_spend(token)
+    except CostManagementThrottled:
+        return _gpu_meter_cache_get()
+    except Exception:  # noqa: BLE001 - reconciliation is best-effort
+        return _gpu_meter_cache_get()
+    if result is not None:
+        _gpu_meter_cache_set(result)
+    return result
+
+
+@router.get("/gpu-inventory", dependencies=[Depends(verify_cost_secret)])
+def gpu_inventory(force: bool = Query(default=False), db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Org-wide GPU view with two reconciled figures:
+
+    * **Per-VM inventory** (from synced resources): which GPU VM, under which
+      subscription, in which region, running/idle, and cost.
+    * **True GPU meter spend** (one live Cost Management call): captures GPU that
+      isn't a discrete VM - reservations, AKS node pools, Azure ML compute - so
+      the manager sees the real org GPU bill, with the gap explained.
+    """
+    inventory = get_gpu_inventory(db)
+    meter = _gpu_meter_spend(force)
+
+    inventory_cost = float(inventory.get("total_cost_usd") or 0.0)
+    if meter is not None:
+        names = {
+            reg.subscription_id: reg.name for reg in db.query(SubscriptionRegistry).all()
+        }
+        by_sub = sorted(
+            (
+                {
+                    "subscription": names.get(sub_id, sub_id),
+                    "cost_usd": round(cost, 2),
+                }
+                for sub_id, cost in meter["by_subscription"].items()
+            ),
+            key=lambda entry: entry["cost_usd"],
+            reverse=True,
+        )
+        true_total = float(meter.get("total") or 0.0)
+        inventory["meter_spend"] = {
+            "available": True,
+            "true_total_usd": round(true_total, 2),
+            "inventory_total_usd": round(inventory_cost, 2),
+            "unattributed_usd": round(max(true_total - inventory_cost, 0.0), 2),
+            "by_subscription": by_sub,
+            "by_meter": meter.get("by_meter", []),
+        }
+    else:
+        inventory["meter_spend"] = {"available": False}
+    return inventory
+
+
+@router.post("/backfill-history", dependencies=[Depends(verify_cost_secret)])
+def backfill_history(
+    background_tasks: BackgroundTasks,
+    months: int = Query(default=13, ge=2, le=13),
+) -> dict[str, Any]:
+    """Kick off a one-time historical backfill of monthly spend (up to Azure's
+    ~13-month retention) into our DB. Runs in the background through the global
+    rate gate so the request returns immediately; the org trend + forecasting
+    then have real history to work with. Idempotent and safe to re-run."""
+    background_tasks.add_task(_run_backfill_background, months)
+    return {
+        "status": "accepted",
+        "detail": f"Backfilling up to {months} months of cost history in the background. "
+        "Re-open the overview in a few minutes to see the trend populate.",
+    }
+
+
+@router.post("/anomaly-check", dependencies=[Depends(verify_cost_secret)])
+def cost_anomaly_check(db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Run org spend-anomaly detection on demand (bypasses the once-per-period
+    dedup) so the Teams alert path can be validated without waiting for a sync.
+    Fires a Teams alert + audit entry only when the current jump clears the
+    configured thresholds."""
+    result = detect_cost_anomaly(db, triggered_by="manual", force=True)
+    if result is None:
+        return {
+            "detected": False,
+            "detail": "No spend anomaly above the configured thresholds "
+            f"(+{settings.cost_anomaly_change_pct:.0f}% and "
+            f"${settings.cost_anomaly_min_amount:,.0f}), or no baseline month yet.",
+        }
+    return {"detected": True, **result}
 
 
 @router.get("/subscriptions", dependencies=[Depends(verify_cost_secret)])
@@ -311,6 +510,23 @@ def cost_subscription_detail(
         resolved_range["start"] if resolved_range["is_custom_range"] else None,
         resolved_range["end"] if resolved_range["is_custom_range"] else None,
     )
+
+    # Marketplace / SaaS purchases (e.g. a pay-as-you-go Compass API subscription).
+    # Fail-soft, and best-effort cost attach from the synced resource inventory.
+    saas_purchases = fetch_saas_purchases(subscription_id, get_azure_mgmt_token())
+    if saas_purchases:
+        saas_cost_rows = (
+            db.query(AzureResource.id, AzureResource.cost_mtd)
+            .filter(
+                AzureResource.subscription_id == subscription_id,
+                func.lower(AzureResource.resource_type) == "microsoft.saas/resources",
+            )
+            .all()
+        )
+        cost_by_id = {rid.lower(): float(cost) for rid, cost in saas_cost_rows if cost is not None}
+        for purchase in saas_purchases:
+            purchase["cost_mtd"] = cost_by_id.get(str(purchase.get("id") or "").lower())
+
     return {
         "subscription": {
             **subscription,
@@ -322,10 +538,12 @@ def cost_subscription_detail(
         "trend": get_cost_trend(subscription_id, 6, db),
         "trend_insights": get_trend_insights(subscription_id, float(subscription.get("cost_usd") or 0), db),
         "service_breakdown": service_breakdown,
+        "saas_purchases": saas_purchases,
         "sync_warning": latest_log.error_message if latest_log and latest_log.error_message else None,
         "range_label": resolved_range["label"],
         "range_start": resolved_range["start"].isoformat(),
         "range_end": resolved_range["end"].isoformat(),
+        "range_category": resolved_range.get("category", "billing"),
         "data_source": range_source,
         "is_custom_range": resolved_range["is_custom_range"],
     }
@@ -513,6 +731,23 @@ def update_subscription_tag(subscription_id: str, payload: SubscriptionTagPayloa
     registry.is_tagged = True
     registry.last_seen_at = datetime.utcnow()
     db.commit()
+
+    crud.create_audit_log(
+        db,
+        {
+            "actor_email": tag.tagged_by or "system",
+            "actor_name": tag.tagged_by or "System",
+            "action": "cost_subscription_tagged",
+            "source": "cost_optimization",
+            "resource": subscription_id,
+            "details": (
+                f"Tagged subscription '{registry.name or subscription_id}' as "
+                f"{tag.product_group} / {tag.environment}"
+                + (f", owner {tag.owner_email}" if tag.owner_email else "")
+            ),
+            "status": "success",
+        },
+    )
 
     overview = get_org_overview_from_db(db)
     updated = next((item for item in overview["subscriptions"] if item["subscription_id"] == subscription_id), None)

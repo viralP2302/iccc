@@ -80,6 +80,23 @@ def _escape_odata_value(value: str) -> str:
     return value.replace("'", "''")
 
 
+_MSAL_APP: msal.ConfidentialClientApplication | None = None
+_TOKEN_CACHE: dict[str, tuple[str, datetime]] = {}
+
+
+def _msal_app() -> msal.ConfidentialClientApplication:
+    """Reuse a single MSAL app so its in-memory token cache actually works."""
+    global _MSAL_APP
+    if _MSAL_APP is None:
+        authority = f"https://login.microsoftonline.com/{settings.azure_tenant_id}"
+        _MSAL_APP = msal.ConfidentialClientApplication(
+            settings.azure_client_id,
+            authority=authority,
+            client_credential=settings.azure_client_secret,
+        )
+    return _MSAL_APP
+
+
 def get_token() -> str:
     if settings.graph_access_token:
         return settings.graph_access_token
@@ -87,16 +104,19 @@ def get_token() -> str:
     if not (settings.azure_tenant_id and settings.azure_client_id and settings.azure_client_secret):
         raise RuntimeError("Microsoft Graph credentials are not configured.")
 
-    authority = f"https://login.microsoftonline.com/{settings.azure_tenant_id}"
-    client = msal.ConfidentialClientApplication(
-        settings.azure_client_id,
-        authority=authority,
-        client_credential=settings.azure_client_secret,
-    )
-    result = client.acquire_token_for_client(scopes=["https://graph.microsoft.com/.default"])
+    # Serve a still-valid cached token (with a 5-minute safety margin) instead of
+    # re-authenticating on every Graph call — this is what kept snapshot builds slow.
+    cached = _TOKEN_CACHE.get("graph")
+    if cached and cached[1] > datetime.now(timezone.utc):
+        return cached[0]
+
+    result = _msal_app().acquire_token_for_client(scopes=["https://graph.microsoft.com/.default"])
 
     token = result.get("access_token")
     if token:
+        expires_in = int(result.get("expires_in", 3600))
+        expiry = datetime.now(timezone.utc) + timedelta(seconds=max(60, expires_in - 300))
+        _TOKEN_CACHE["graph"] = (token, expiry)
         return token
 
     error_description = result.get("error_description") or result.get("error") or "Unknown Graph auth failure"
@@ -940,10 +960,11 @@ def _try_group_member_count(group_id: str | None, token: str) -> int | None:
         with httpx.Client(timeout=10) as client:
             response = client.get(
                 f"{GRAPH_BASE_URL}/groups/{group_id}/members/$count",
-                headers={**_headers(token), "ConsistencyLevel": "eventual"},
+                # $count returns text/plain; the default Accept: application/json triggers HTTP 415.
+                headers={**_headers(token), "ConsistencyLevel": "eventual", "Accept": "text/plain"},
             )
             response.raise_for_status()
-            return int(response.text)
+            return int(response.text.strip())
     except Exception:
         return None
 
@@ -1246,6 +1267,168 @@ def _removal_source_type_from_entitlement(source_type: str) -> str:
     return source_type
 
 
+def get_graph_capabilities() -> dict:
+    """Probe the specific Graph permissions the access-insight features need.
+
+    Returns a capability -> {available, message} map so the UI can show exactly
+    what insight it can render with the current admin consent (and degrade
+    gracefully for anything not yet granted)."""
+    capabilities: dict[str, dict] = {}
+    try:
+        token = get_token()
+    except Exception as exc:  # pragma: no cover - auth failure path
+        message = _graph_error_message(exc)
+        return {
+            "token_acquired": False,
+            "capabilities": {
+                key: {"available": False, "message": message}
+                for key in ("directory_read", "sign_in_activity", "audit_sign_in_logs", "usage_reports")
+            },
+        }
+
+    def _probe(path: str, params: dict[str, str] | None = None) -> dict:
+        try:
+            _graph_get(path, token, params=params)
+            return {"available": True, "message": None}
+        except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code
+            if status_code in {401, 403}:
+                return {"available": False, "message": f"Permission not consented ({status_code})."}
+            return {"available": False, "message": f"Graph request failed ({status_code})."}
+        except Exception as exc:  # pragma: no cover - external safety
+            return {"available": False, "message": str(exc)[:200]}
+
+    capabilities["directory_read"] = _probe("/users", {"$select": "id", "$top": "1"})
+    capabilities["sign_in_activity"] = _probe("/users", {"$select": "signInActivity", "$top": "1"})
+    capabilities["audit_sign_in_logs"] = _probe("/auditLogs/signIns", {"$select": "id", "$top": "1"})
+    capabilities["usage_reports"] = _probe("/reports/getOffice365ActiveUserDetail(period='D7')")
+    capabilities["service_principals"] = _probe("/servicePrincipals", {"$select": "id", "$top": "1"})
+    return {"token_acquired": True, "capabilities": capabilities}
+
+
+_DORMANT_THRESHOLD_DAYS = 60
+_USAGE_LOOKBACK_DAYS = 90
+
+
+def _attach_removal_usage(options: list[dict], profile: dict, token: str) -> dict:
+    """Annotate each removal option with last-used / dormancy / revoke-priority.
+
+    Best-effort: if the audit-sign-in or signInActivity permissions are missing,
+    every option is left as usage_status='unknown' and the returned meta explains
+    why, so the UI never shows a misleading 'dormant'."""
+    meta = {
+        "available": False,
+        "source": None,
+        "message": None,
+        "lookback_days": _USAGE_LOOKBACK_DAYS,
+        "dormant_threshold_days": _DORMANT_THRESHOLD_DAYS,
+        "dormant_count": 0,
+    }
+    user_id = str(profile.get("id") or "")
+    upn = str(profile.get("email") or profile.get("userPrincipalName") or "")
+
+    app_status, app_details, app_error = _get_app_sign_in_details(
+        user_id, upn, token, top=250, lookback_days=_USAGE_LOOKBACK_DAYS
+    )
+    signin_status, last_signin, signin_error = _get_sign_in_activity(user_id, token)
+
+    # Build a compact-name -> most-recent-sign-in map from per-app audit rows.
+    app_last_used: dict[str, datetime] = {}
+    for row in app_details:
+        ts = _parse_iso_datetime(row.get("lastSignInDateTime") or row.get("createdDateTime"))
+        if not ts:
+            continue
+        for name in (row.get("appDisplayName"), row.get("resourceDisplayName")):
+            key = _compact_match_name(name)
+            if not key:
+                continue
+            if key not in app_last_used or ts > app_last_used[key]:
+                app_last_used[key] = ts
+
+    audit_ok = app_status == "ok"
+    signin_ok = signin_status == "ok"
+    meta["available"] = audit_ok or signin_ok
+    if audit_ok:
+        meta["source"] = "audit_sign_in_logs"
+    elif signin_ok:
+        meta["source"] = "sign_in_activity"
+    if not meta["available"]:
+        meta["message"] = (
+            app_error
+            or signin_error
+            or "Usage data needs AuditLog.Read.All or User.Read.All (signInActivity)."
+        )
+
+    now = datetime.now(timezone.utc)
+
+    def _days_since(ts: datetime | None) -> int | None:
+        if not ts:
+            return None
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        return max((now - ts).days, 0)
+
+    dormant_count = 0
+    for option in options:
+        last_used: datetime | None = None
+        source: str | None = None
+
+        if audit_ok:
+            match = app_last_used.get(_compact_match_name(option.get("label")))
+            if not match and option.get("group_name"):
+                match = app_last_used.get(_compact_match_name(option.get("group_name")))
+            if match:
+                last_used = match
+                source = "app_sign_in"
+
+        # License bundles / infrastructure rarely show as a distinct app sign-in;
+        # fall back to the account-level last sign-in as a coarse activity proxy.
+        if last_used is None and option.get("source_type") in {"license_bundle", "infrastructure_access"} and last_signin:
+            last_used = last_signin
+            source = "account_sign_in"
+
+        days_inactive = _days_since(last_used)
+
+        if last_used is not None and days_inactive is not None:
+            status = "dormant" if days_inactive >= _DORMANT_THRESHOLD_DAYS else "active"
+        elif audit_ok and option.get("source_type") in {"direct_app_assignment", "group_inherited_access"}:
+            # We have audit data but found no sign-in for this app in the window
+            # => genuinely no usage in the lookback period.
+            status = "dormant"
+            days_inactive = None
+        else:
+            status = "unknown"
+
+        if status == "dormant":
+            if option.get("source_type") == "direct_app_assignment":
+                priority = "high"
+            else:
+                priority = "medium"
+        else:
+            priority = "low"
+
+        if status == "dormant":
+            dormant_count += 1
+            note = (
+                f"No sign-in in the last {days_inactive} days." if days_inactive is not None
+                else f"No sign-in found in the last {_USAGE_LOOKBACK_DAYS} days."
+            )
+        elif status == "active":
+            note = f"Used {days_inactive} day(s) ago." if days_inactive is not None else "Recently used."
+        else:
+            note = meta["message"] or "Usage data unavailable for this item."
+
+        option["last_used_at"] = last_used.isoformat() if last_used else None
+        option["days_inactive"] = days_inactive
+        option["usage_status"] = status
+        option["usage_source"] = source
+        option["usage_note"] = note
+        option["revoke_priority"] = priority
+
+    meta["dormant_count"] = dormant_count
+    return meta
+
+
 def get_user_removal_options(email: str) -> dict:
     token = get_token()
     sources_payload = _entitlement_sources_from_entitlements(token, get_user_entitlements(email))
@@ -1289,10 +1472,23 @@ def get_user_removal_options(email: str) -> dict:
             }
         )
 
+    usage_meta = _attach_removal_usage(options, sources_payload["profile"], token)
+
+    # Surface the highest-priority (dormant, directly-removable) items first so the
+    # reviewer's eye lands on the safest, highest-value revocations.
+    priority_rank = {"high": 0, "medium": 1, "low": 2}
+    options.sort(
+        key=lambda opt: (
+            priority_rank.get(opt.get("revoke_priority"), 3),
+            -(opt.get("days_inactive") or 0),
+        )
+    )
+
     return {
         "profile": sources_payload["profile"],
         "options": options,
         "summary": {"total": len(options), **counts},
+        "usage": usage_meta,
     }
 
 
@@ -1861,4 +2057,1081 @@ def get_user_cost_optimization(email: str, inactive_days: int = 30) -> dict:
             "usage_signal": usage_signal,
         },
         "apps": cost_items,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Application Access Review - read-only Graph helpers
+# ---------------------------------------------------------------------------
+
+# Service principal fields needed for app review: identity, SSO mode, and the
+# appRoles catalogue so we can resolve appRoleId -> human role name.
+ENTERPRISE_APP_SELECT = (
+    "id,appId,displayName,servicePrincipalType,accountEnabled,preferredSingleSignOnMode,appRoles,tags,appOwnerOrganizationId"
+)
+# Well-known Microsoft first-party tenant that owns most built-in MS service principals.
+_MICROSOFT_OWNER_TENANTS = {
+    "f8cdef31-a31e-4b4a-93e4-5f571e91255a",
+    "72f988bf-86f1-41af-91ab-2d7cd011db47",
+}
+APP_ASSIGNMENT_SELECT = "id,principalId,principalDisplayName,principalType,appRoleId,createdDateTime"
+GROUP_MEMBER_SELECT = "id,displayName,mail,userPrincipalName"
+_DEFAULT_ACCESS_ROLE_ID = "00000000-0000-0000-0000-000000000000"
+
+
+_INTEGRATED_APP_TAG = "WindowsAzureActiveDirectoryIntegratedApp"
+
+
+def _sso_type(sp: dict) -> str:
+    """Classify how users sign into this enterprise app: saml | password | oidc | none.
+
+    ``preferredSingleSignOnMode`` only captures SAML/password apps configured in the
+    Enterprise Apps SSO blade. OIDC/OAuth apps leave it null but carry the integrated
+    sign-in tag, so we treat those as ``oidc`` to reflect real Entra sign-in apps."""
+    mode = (sp.get("preferredSingleSignOnMode") or "").strip().lower()
+    if mode == "saml":
+        return "saml"
+    if mode == "password":
+        return "password"
+    if mode == "oidc":
+        return "oidc"
+    if mode and mode != "none":
+        # notSupported / external / linked etc. -> still a real SSO configuration.
+        return mode
+    tags = sp.get("tags") or []
+    if any(tag == _INTEGRATED_APP_TAG for tag in tags):
+        return "oidc"
+    return "none"
+
+
+def _sso_enabled(sp: dict) -> bool:
+    """True when users sign into this app via Entra (SAML, password, or OIDC/OAuth)."""
+    return _sso_type(sp) != "none"
+
+
+def _app_source(sp: dict) -> str:
+    """Classify an app by where its registration lives: internal | microsoft | third_party.
+
+    internal    -> registered in our own tenant (has an app registration here), e.g. our apps.
+    microsoft   -> owned by a Microsoft first-party tenant (built-in MS apps).
+    third_party -> external SaaS/gallery app; only a service principal exists in our tenant."""
+    owner = (sp.get("appOwnerOrganizationId") or "").strip().lower()
+    home = (settings.azure_tenant_id or "").strip().lower()
+    if owner and home and owner == home:
+        return "internal"
+    if owner in _MICROSOFT_OWNER_TENANTS:
+        return "microsoft"
+    if not owner:
+        # No owner org usually means a locally-created SP without a linked external app.
+        return "internal"
+    return "third_party"
+
+
+def _app_role_map(sp: dict) -> dict[str, str]:
+    """appRoleId -> display name map for a service principal (incl. Default Access)."""
+    roles: dict[str, str] = {_DEFAULT_ACCESS_ROLE_ID: "Default Access"}
+    for role in sp.get("appRoles") or []:
+        role_id = str(role.get("id") or "")
+        if role_id:
+            roles[role_id] = role.get("displayName") or role.get("value") or "App role"
+    return roles
+
+
+def list_enterprise_apps(scope: str = "sso_enabled", limit: int = 500) -> list[dict]:
+    """List enterprise applications (service principals) for an app review.
+
+    scope="sso_enabled" keeps only apps with a configured SSO mode; scope="all_applications"
+    keeps every Application-type enterprise app. Managed identities / legacy SPs are skipped."""
+    token = get_token()
+    rows = _graph_get_all(
+        "/servicePrincipals",
+        token,
+        params={"$select": ENTERPRISE_APP_SELECT, "$top": "999"},
+    )
+    apps: list[dict] = []
+    for row in rows:
+        if not row.get("displayName"):
+            continue
+        if (row.get("servicePrincipalType") or "") != "Application":
+            continue
+        if scope == "sso_enabled" and not _sso_enabled(row):
+            continue
+        apps.append(
+            {
+                "sp_object_id": row.get("id"),
+                "app_id": row.get("appId"),
+                "display_name": row.get("displayName"),
+                "sso_mode": row.get("preferredSingleSignOnMode"),
+                "sso_type": _sso_type(row),
+                "app_source": _app_source(row),
+                "account_enabled": row.get("accountEnabled"),
+                "service_principal_type": row.get("servicePrincipalType"),
+                "app_roles": _app_role_map(row),
+            }
+        )
+        if len(apps) >= limit:
+            break
+    return apps
+
+
+def get_app_owners(sp_id: str) -> list[dict]:
+    """Best-effort owners (users) of a service principal. Empty on missing permission."""
+    if not sp_id:
+        return []
+    token = get_token()
+    status, rows, _ = _try_graph_get_all(
+        f"/servicePrincipals/{quote(str(sp_id), safe='')}/owners",
+        token,
+        params={"$select": "id,displayName,mail,userPrincipalName"},
+    )
+    if status != "ok":
+        return []
+    owners: list[dict] = []
+    for owner in rows:
+        name = owner.get("displayName") or owner.get("mail") or owner.get("userPrincipalName")
+        if not name:
+            continue
+        owners.append({"display_name": name, "email": owner.get("mail") or owner.get("userPrincipalName")})
+    return owners
+
+
+def get_app_roles(sp_id: str) -> dict[str, str]:
+    """appRoleId -> display name map for a single service principal.
+
+    Used when snapshotting a hand-picked set of apps (scheduled reviews) where we
+    don't have the full servicePrincipal row in hand. Best-effort: empty on error."""
+    if not sp_id:
+        return {}
+    try:
+        token = get_token()
+        sp = _graph_get(
+            f"/servicePrincipals/{quote(str(sp_id), safe='')}",
+            token,
+            params={"$select": "id,appRoles"},
+        )
+        return _app_role_map(sp)
+    except Exception:  # pragma: no cover - external integration safety
+        return {_DEFAULT_ACCESS_ROLE_ID: "Default Access"}
+
+
+def get_app_assignments(sp_id: str, app_roles: dict[str, str] | None = None) -> dict:
+    """Who is assigned to this app: split into direct users and group assignments.
+
+    Returns {status, error, users[], groups[]} where status is ok|not_accessible|failed."""
+    token = get_token()
+    status, rows, error = _try_graph_get_all(
+        f"/servicePrincipals/{quote(str(sp_id), safe='')}/appRoleAssignedTo",
+        token,
+        params={"$select": APP_ASSIGNMENT_SELECT},
+    )
+    roles = app_roles or {}
+    users: list[dict] = []
+    groups: list[dict] = []
+    for row in rows:
+        principal_type = (row.get("principalType") or "").lower()
+        role_id = str(row.get("appRoleId") or "")
+        entry = {
+            "assignment_id": row.get("id"),
+            "principal_id": row.get("principalId"),
+            "principal_display_name": row.get("principalDisplayName"),
+            "app_role_id": role_id or None,
+            "app_role_name": roles.get(role_id, "Default Access" if role_id == _DEFAULT_ACCESS_ROLE_ID else "App role"),
+            "created_at": row.get("createdDateTime"),
+        }
+        if principal_type == "user":
+            users.append(entry)
+        elif principal_type == "group":
+            groups.append(entry)
+        # servicePrincipal-to-servicePrincipal assignments are ignored for review.
+    return {"status": status, "error": error, "users": users, "groups": groups}
+
+
+def get_app_permissions(sp_id: str) -> dict:
+    """API permissions (OAuth2) this app holds — delegated scopes + application permissions.
+
+    - delegated_scopes: consented delegated scopes (e.g. User.Read, Mail.Read) from
+      oauth2PermissionGrants — what the app can do on behalf of a signed-in user.
+    - app_permissions: application-level permissions granted TO the app (appRoleAssignments),
+      grouped by the resource API they target (e.g. Microsoft Graph).
+
+    Read-only, best-effort. Returns {status, error, delegated_scopes[], app_permissions[]}."""
+    if not sp_id:
+        return {"status": "failed", "error": "Missing app id", "delegated_scopes": [], "app_permissions": []}
+    token = get_token()
+    delegated: set[str] = set()
+    d_status, d_rows, d_err = _try_graph_get_all(
+        f"/servicePrincipals/{quote(str(sp_id), safe='')}/oauth2PermissionGrants",
+        token,
+        params={"$select": "scope,consentType,resourceId"},
+    )
+    for row in d_rows:
+        for scope in (row.get("scope") or "").split():
+            if scope:
+                delegated.add(scope)
+    a_status, a_rows, a_err = _try_graph_get_all(
+        f"/servicePrincipals/{quote(str(sp_id), safe='')}/appRoleAssignments",
+        token,
+        params={"$select": "resourceDisplayName,appRoleId,resourceId"},
+    )
+    app_perms: dict[str, int] = {}
+    for row in a_rows:
+        resource = row.get("resourceDisplayName") or "Resource"
+        app_perms[resource] = app_perms.get(resource, 0) + 1
+
+    if d_status == "ok" or a_status == "ok":
+        status = "ok"
+    elif "not_accessible" in {d_status, a_status}:
+        status = "not_accessible"
+    else:
+        status = "failed"
+    return {
+        "status": status,
+        "error": d_err or a_err,
+        "delegated_scopes": sorted(delegated),
+        "app_permissions": [{"resource": k, "count": v} for k, v in sorted(app_perms.items())],
+    }
+
+
+def get_group_members(group_id: str, limit: int = 200) -> dict:
+    """List a group's members (users). Returns {status, error, members[], count}."""
+    token = get_token()
+    status, rows, error = _try_graph_get_all(
+        f"/groups/{quote(str(group_id), safe='')}/members",
+        token,
+        params={"$select": GROUP_MEMBER_SELECT, "$top": "200"},
+    )
+    members: list[dict] = []
+    for member in rows:
+        name = member.get("displayName") or member.get("mail") or member.get("userPrincipalName")
+        if not name:
+            continue
+        members.append(
+            {
+                "id": member.get("id"),
+                "display_name": name,
+                "email": member.get("mail") or member.get("userPrincipalName"),
+            }
+        )
+    return {"status": status, "error": error, "members": members[: max(1, limit)], "count": len(rows)}
+
+
+def get_group_member_count(group_id: str) -> int | None:
+    """Cheap group member count via the /$count endpoint (no member list)."""
+    if not group_id:
+        return None
+    return _try_group_member_count(group_id, get_token())
+
+
+def _graph_count(resource: str, token: str, filter_expr: str | None = None) -> tuple[int | None, str | None]:
+    """Authoritative one-shot count via Graph's /$count endpoint (ConsistencyLevel: eventual).
+
+    Returns (count, error). error is populated (not swallowed) so census can report why."""
+    try:
+        params: dict[str, str] = {}
+        if filter_expr:
+            params["$filter"] = filter_expr
+        with httpx.Client(timeout=15) as client:
+            response = client.get(
+                f"{GRAPH_BASE_URL}/{resource}/$count",
+                # $count returns text/plain; the shared Accept: application/json triggers HTTP 415.
+                headers={**_headers(token), "ConsistencyLevel": "eventual", "Accept": "text/plain"},
+                params=params,
+            )
+            response.raise_for_status()
+            return int(response.text.strip()), None
+    except Exception as exc:
+        return None, _graph_error_message(exc)
+
+
+def tenant_app_census() -> dict:
+    """One authoritative pass over the tenant to validate what Application Review shows.
+
+    Uses Graph /$count (a single number per call, server-side) so we can cross-check the
+    snapshot totals against the real tenant without paging every object."""
+    try:
+        token = get_token()
+    except Exception as exc:  # pragma: no cover - auth failure path
+        return {"ok": False, "message": _graph_error_message(exc)}
+
+    errors: list[str] = []
+
+    def _count(resource: str, filter_expr: str | None = None) -> int | None:
+        value, error = _graph_count(resource, token, filter_expr)
+        if error:
+            errors.append(f"{resource}{f' [{filter_expr}]' if filter_expr else ''}: {error}")
+        return value
+
+    total_sps = _count("servicePrincipals")
+    application_sps = _count("servicePrincipals", "servicePrincipalType eq 'Application'")
+    enabled_application_sps = _count(
+        "servicePrincipals", "servicePrincipalType eq 'Application' and accountEnabled eq true"
+    )
+    disabled_application_sps = _count(
+        "servicePrincipals", "servicePrincipalType eq 'Application' and accountEnabled eq false"
+    )
+    managed_identities = _count("servicePrincipals", "servicePrincipalType eq 'ManagedIdentity'")
+    app_registrations = _count("applications")
+
+    return {
+        "ok": total_sps is not None,
+        "service_principals_total": total_sps,
+        "enterprise_apps_total": application_sps,
+        "enterprise_apps_enabled": enabled_application_sps,
+        "enterprise_apps_disabled": disabled_application_sps,
+        "managed_identities": managed_identities,
+        "app_registrations_total": app_registrations,
+        "errors": errors,
+        "notes": (
+            "enterprise_apps_total = Application-type service principals (what a security reviewer sees under "
+            "'Enterprise applications'). app_registrations_total = objects under 'App registrations'. "
+            "Managed identities are excluded from review."
+        ),
+    }
+
+
+def resolve_user_emails_bulk(user_ids: list[str]) -> dict[str, str | None]:
+    """Resolve many user emails in one shot via /directoryObjects/getByIds (up to 1000 ids/call).
+
+    Replaces the per-user N+1 lookups that made large-app snapshots crawl. Best-effort:
+    ids that fail to resolve simply map to None."""
+    result: dict[str, str | None] = {}
+    ids = [uid for uid in {u for u in user_ids if u}]
+    if not ids:
+        return result
+    token = get_token()
+    for start in range(0, len(ids), 1000):
+        chunk = ids[start : start + 1000]
+        try:
+            with httpx.Client(timeout=20) as client:
+                response = client.post(
+                    f"{GRAPH_BASE_URL}/directoryObjects/getByIds",
+                    headers={**_headers(token), "Content-Type": "application/json"},
+                    json={"ids": chunk, "types": ["user"]},
+                )
+                response.raise_for_status()
+                for row in response.json().get("value", []):
+                    rid = row.get("id")
+                    if rid:
+                        result[rid] = row.get("mail") or row.get("userPrincipalName")
+        except Exception:
+            # Leave this chunk unresolved rather than failing the whole snapshot.
+            continue
+    return result
+
+
+def get_app_user_signins(app_id: str, top: int = 1000) -> dict:
+    """Last sign-in per user for one app, from the sign-in logs (read-only, best-effort).
+
+    Fetched lazily (on drawer open) rather than during snapshot, so it never slows the
+    campaign build. Returns {status, error, last_by_user: {user_id: iso_datetime}}.
+    Requires AuditLog.Read.All + Entra ID P1; degrades gracefully when unavailable."""
+    if not app_id:
+        return {"status": "failed", "error": "Missing app id", "last_by_user": {}}
+    token = get_token()
+    try:
+        with httpx.Client(timeout=25) as client:
+            response = client.get(
+                f"{GRAPH_BASE_URL}/auditLogs/signIns",
+                headers=_headers(token),
+                params={
+                    "$filter": f"appId eq '{app_id}'",
+                    "$top": str(max(1, min(top, 1000))),
+                    "$orderby": "createdDateTime desc",
+                },
+            )
+            response.raise_for_status()
+            rows = response.json().get("value", [])
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        if code in {401, 403}:
+            return {"status": "not_accessible", "error": _graph_error_message(exc), "last_by_user": {}}
+        return {"status": "failed", "error": _graph_error_message(exc), "last_by_user": {}}
+    except Exception as exc:  # pragma: no cover - external integration safety
+        return {"status": "failed", "error": str(exc)[:300], "last_by_user": {}}
+
+    last_by_user: dict[str, str] = {}
+    for row in rows:
+        uid = row.get("userId")
+        ts = row.get("createdDateTime")
+        if not uid or not ts:
+            continue
+        if uid not in last_by_user or ts > last_by_user[uid]:
+            last_by_user[uid] = ts
+    return {"status": "ok", "error": None, "last_by_user": last_by_user}
+
+
+# --- Directory role catalog + capability summarisation -----------------------
+
+_ROLE_CATALOG_CACHE: dict[str, tuple[dict, datetime]] = {}
+
+# Maps an allowedResourceAction prefix to a plain-English capability. Ordered
+# most-specific first; the first matching rule wins per action so, e.g.,
+# ".../users/password" reads as "Reset passwords" rather than generic "Manage users".
+_CAPABILITY_RULES: list[tuple[str, str]] = [
+    ("microsoft.directory/users/password", "Reset user passwords"),
+    ("microsoft.directory/users/authenticationMethods", "Manage user MFA / auth methods"),
+    ("microsoft.directory/users", "Manage users"),
+    ("microsoft.directory/groups/members", "Change group membership"),
+    ("microsoft.directory/groups", "Manage groups"),
+    ("microsoft.directory/applications/credentials", "Manage app credentials / secrets"),
+    ("microsoft.directory/applications", "Manage app registrations"),
+    ("microsoft.directory/servicePrincipals/credentials", "Manage enterprise-app credentials"),
+    ("microsoft.directory/servicePrincipals", "Manage enterprise apps"),
+    ("microsoft.directory/roleAssignments", "Assign directory roles (privilege-escalation risk)"),
+    ("microsoft.directory/roleDefinitions", "Modify role definitions (privilege-escalation risk)"),
+    ("microsoft.directory/conditionalAccessPolicies", "Manage Conditional Access policies"),
+    ("microsoft.directory/namedLocations", "Manage Conditional Access named locations"),
+    ("microsoft.directory/policies", "Manage directory policies"),
+    ("microsoft.directory/devices", "Manage devices"),
+    ("microsoft.directory/domains", "Manage domains"),
+    ("microsoft.directory/subscribedSkus", "Assign licenses"),
+    ("microsoft.directory/auditLogs", "Read audit logs"),
+    ("microsoft.directory/signInReports", "Read sign-in reports"),
+    ("microsoft.directory/entitlementManagement", "Manage entitlement / access packages"),
+    ("microsoft.directory/administrativeUnits", "Manage administrative units"),
+]
+
+
+# Read-only equivalents, used when a role only has read actions on a resource.
+_READ_RULES: list[tuple[str, str]] = [
+    ("microsoft.directory/users", "Read users"),
+    ("microsoft.directory/groups", "Read groups"),
+    ("microsoft.directory/applications", "Read app registrations"),
+    ("microsoft.directory/servicePrincipals", "Read enterprise apps"),
+    ("microsoft.directory/auditLogs", "Read audit logs"),
+    ("microsoft.directory/signInReports", "Read sign-in reports"),
+    ("microsoft.directory/conditionalAccessPolicies", "Read Conditional Access"),
+    ("microsoft.directory/devices", "Read devices"),
+    ("microsoft.directory/roleAssignments", "Read role assignments"),
+]
+
+
+def _is_write_action(action: str) -> bool:
+    """A directory action grants change rights unless it's an explicit read.
+
+    Graph encodes reads in the final segment as 'read' or variants like
+    'restrictedRead' / 'limitedRead' / 'basicRead'; everything else
+    (update/create/delete/manage/allTasks) is a write."""
+    last_segment = action.rsplit("/", 1)[-1].lower()
+    return not last_segment.endswith("read")
+
+
+def _summarize_actions(actions: list[str]) -> list[str]:
+    """Collapse raw allowedResourceActions into a short, ordered capability list.
+
+    Write and read actions are treated separately so a read-only role (e.g. Global
+    Reader) is never labelled with "Manage"/"Assign"/escalation capabilities."""
+    write_actions = [a for a in actions if _is_write_action(a)]
+    tenant_wide_write = any(a.startswith("microsoft.directory/allEntities") for a in write_actions)
+
+    caps: list[str] = []
+    seen: set[str] = set()
+    for action in write_actions:
+        for prefix, label in _CAPABILITY_RULES:
+            if action.startswith(prefix):
+                if label not in seen:
+                    seen.add(label)
+                    caps.append(label)
+                break
+
+    if tenant_wide_write and "Full directory control" not in caps:
+        caps.insert(0, "Full directory control")
+
+    if caps:
+        return caps
+
+    # No write actions -> read-only role. Summarise read breadth instead.
+    if any(a.startswith("microsoft.directory/allEntities") for a in actions):
+        return ["Read-only across the directory"]
+    read_caps: list[str] = []
+    for action in actions:
+        for prefix, label in _READ_RULES:
+            if action.startswith(prefix):
+                if label not in read_caps:
+                    read_caps.append(label)
+                break
+    return read_caps or ["Read-only access"]
+
+
+# Capabilities that make a role "privileged" for at-a-glance risk flagging, used
+# when Graph doesn't return isPrivileged (some tenants omit it).
+_PRIVILEGED_CAPS = {
+    "Full directory control",
+    "Assign directory roles (privilege-escalation risk)",
+    "Modify role definitions (privilege-escalation risk)",
+    "Manage app credentials / secrets",
+    "Manage enterprise-app credentials",
+    "Reset user passwords",
+    "Manage user MFA / auth methods",
+    "Manage Conditional Access policies",
+}
+
+
+def _derive_privileged(is_privileged: bool | None, capabilities: list[str]) -> bool | None:
+    if is_privileged is not None:
+        return is_privileged
+    if not capabilities:
+        return None
+    return any(cap in _PRIVILEGED_CAPS for cap in capabilities)
+
+
+def get_role_catalog(force: bool = False) -> dict:
+    """Cached map of directory role definitions -> capability metadata.
+
+    Keyed by lower-cased displayName. Each value carries description, privileged/builtin
+    flags, action_count and a plain-English `capabilities` summary. Cached ~15 min because
+    the catalog (~145 roles) rarely changes and is reused across every user drill-down."""
+    cached = _ROLE_CATALOG_CACHE.get("catalog")
+    if cached and not force and cached[1] > datetime.now(timezone.utc):
+        return cached[0]
+    try:
+        token = get_token()
+        # No $select: some tenants reject `isPrivileged` in $select (HTTP 400); the default
+        # projection already includes description, isPrivileged and rolePermissions.
+        rows = _graph_get_all("/roleManagement/directory/roleDefinitions", token)
+    except Exception:  # pragma: no cover - external integration safety
+        return cached[0] if cached else {}
+    index: dict = {}
+    for row in rows:
+        name = row.get("displayName")
+        if not name:
+            continue
+        actions: list[str] = []
+        for perm in row.get("rolePermissions") or []:
+            actions.extend(perm.get("allowedResourceActions") or [])
+        actions = sorted(set(a for a in actions if a))
+        caps = _summarize_actions(actions)
+        raw_privileged = bool(row.get("isPrivileged")) if row.get("isPrivileged") is not None else None
+        index[name.lower()] = {
+            "name": name,
+            "description": row.get("description"),
+            "privileged": _derive_privileged(raw_privileged, caps),
+            "is_builtin": bool(row.get("isBuiltIn")) if row.get("isBuiltIn") is not None else None,
+            "template_id": row.get("templateId"),
+            "action_count": len(actions),
+            "capabilities": caps,
+        }
+    _ROLE_CATALOG_CACHE["catalog"] = (index, datetime.now(timezone.utc) + timedelta(minutes=15))
+    return index
+
+
+def _role_details(role_names: list[str], sources_by_role: dict[str, list[str]] | None = None) -> list[dict]:
+    """Attach capability metadata (from the cached catalog) to a list of role names.
+
+    `sources_by_role` optionally maps a role name -> how it's assigned
+    ("Direct" or "Group: <name>") so the UI can show the access path."""
+    if not role_names:
+        return []
+    catalog = get_role_catalog()
+    out: list[dict] = []
+    for name in role_names:
+        meta = catalog.get(str(name).lower())
+        assigned_via = sorted(sources_by_role.get(name, [])) if sources_by_role else []
+        if meta:
+            out.append(
+                {
+                    "name": meta["name"],
+                    "description": meta["description"],
+                    "privileged": meta["privileged"],
+                    "is_builtin": meta["is_builtin"],
+                    "action_count": meta["action_count"],
+                    "capabilities": meta["capabilities"],
+                    "assigned_via": assigned_via,
+                }
+            )
+        else:
+            out.append(
+                {
+                    "name": name,
+                    "description": None,
+                    "privileged": None,
+                    "is_builtin": None,
+                    "action_count": 0,
+                    "capabilities": [],
+                    "assigned_via": assigned_via,
+                }
+            )
+    return out
+
+
+def _user_group_index(user_id: str, token: str) -> tuple[set[str], dict[str, str]]:
+    """Transitive group memberships for a user -> (group_ids, {group_id: display_name}).
+
+    Used to attribute directory roles a user holds *via* a role-assignable group."""
+    ids: set[str] = set()
+    names: dict[str, str] = {}
+    status, rows, _err = _try_graph_get_all(
+        f"/users/{quote(str(user_id), safe='')}/transitiveMemberOf/microsoft.graph.group",
+        token,
+        params={"$select": "id,displayName", "$top": "200"},
+    )
+    if status == "ok":
+        for row in rows:
+            gid = row.get("id")
+            if gid:
+                ids.add(gid)
+                names[gid] = row.get("displayName") or "group"
+    return ids, names
+
+
+def _collect_role_assignments(
+    path: str, user_id: str, group_ids: set[str], group_names: dict[str, str], token: str
+) -> tuple[str, str | None, dict[str, set[str]]]:
+    """List role schedule instances at `path` and return roles that apply to the user.
+
+    Matches assignments made directly to the user OR to any of their groups, so
+    group-derived roles surface. Returns (status, error, {role_name: {sources}})."""
+    status, rows, err = _try_graph_get_all(
+        path, token, params={"$expand": "principal,roleDefinition", "$top": "200"}
+    )
+    if status != "ok":
+        return status, err, {}
+    roles: dict[str, set[str]] = {}
+    for row in rows:
+        principal = row.get("principal") or {}
+        pid = principal.get("id") or row.get("principalId")
+        role = (row.get("roleDefinition") or {}).get("displayName")
+        if not role or not pid:
+            continue
+        if pid == user_id:
+            roles.setdefault(role, set()).add("Direct")
+        elif pid in group_ids:
+            roles.setdefault(role, set()).add(f"Group: {group_names.get(pid) or 'group'}")
+    return status, err, roles
+
+
+def get_privileged_principal_ids() -> set[str]:
+    """Principal ids (users AND groups) that are eligible for or actively assigned a
+    *privileged* directory role. Used at snapshot time to flag high-blast-radius access
+    without a per-user Graph call. Best-effort: returns an empty set if PIM/role data
+    isn't reachable (no P2 / missing RoleManagement.Read.Directory)."""
+    try:
+        token = get_token()
+    except Exception:  # pragma: no cover - auth failure path
+        return set()
+    catalog = get_role_catalog()
+    privileged_names = {name for name, meta in catalog.items() if meta.get("privileged")}
+    if not privileged_names:
+        return set()
+
+    ids: set[str] = set()
+    for path in (
+        "/roleManagement/directory/roleEligibilityScheduleInstances",
+        "/roleManagement/directory/roleAssignmentScheduleInstances",
+    ):
+        status, rows, _err = _try_graph_get_all(
+            path, token, params={"$expand": "roleDefinition($select=displayName)", "$top": "200"}
+        )
+        if status != "ok":
+            continue
+        for row in rows:
+            role = (row.get("roleDefinition") or {}).get("displayName")
+            pid = row.get("principalId") or (row.get("principal") or {}).get("id")
+            if pid and role and role.lower() in privileged_names:
+                ids.add(pid)
+    return ids
+
+
+def get_user_activity(user_id: str, app_id: str | None = None) -> dict:
+    """Deep per-user activity for the review drill-down (read-only, best-effort).
+
+    Combines four independently-degrading sections:
+      - user:               account status + overall last sign-in (signInActivity, durable
+                            beyond the 30-day sign-in-log window).
+      - app_signins:        sign-in count + recent events for THIS app (30-day log window).
+      - directory_roles:    active Entra directory role assignments.
+      - pim_eligible_roles: PIM-eligible (just-in-time) roles — needs RoleManagement.Read.Directory.
+
+    Each section carries its own status so the UI can show partial data when a scope is missing."""
+    if not user_id:
+        return {"status": "failed", "error": "Missing user id"}
+    token = get_token()
+    result: dict = {
+        "status": "ok",
+        "user": None,
+        "app_signins": {"status": "ok", "error": None, "count": 0, "capped": False, "last": None, "recent": []},
+        "directory_roles": {"status": "ok", "error": None, "roles": []},
+        "pim_eligible_roles": {"status": "ok", "error": None, "roles": []},
+    }
+
+    # 1a) Core user profile — needs only Directory.Read.All, so it must not be coupled to
+    #     signInActivity (which needs AuditLog.Read.All). Keeping them separate means account
+    #     status / roles still render even when sign-in telemetry is unavailable.
+    try:
+        with httpx.Client(timeout=20) as client:
+            resp = client.get(
+                f"{GRAPH_BASE_URL}/users/{quote(str(user_id), safe='')}",
+                headers=_headers(token),
+                params={"$select": "id,displayName,userPrincipalName,mail,accountEnabled,createdDateTime"},
+            )
+            resp.raise_for_status()
+            u = resp.json()
+        result["user"] = {
+            "id": u.get("id"),
+            "display_name": u.get("displayName"),
+            "email": u.get("mail") or u.get("userPrincipalName"),
+            "account_enabled": u.get("accountEnabled"),
+            "created_at": u.get("createdDateTime"),
+            "last_sign_in_overall": None,
+            "last_non_interactive": None,
+            "error": None,
+        }
+    except httpx.HTTPStatusError as exc:
+        result["user"] = {"id": user_id, "error": _graph_error_message(exc)}
+    except Exception as exc:  # pragma: no cover - external integration safety
+        result["user"] = {"id": user_id, "error": str(exc)[:200]}
+
+    # 1b) Durable overall last sign-in (signInActivity) — best-effort, AuditLog.Read.All + P1.
+    if isinstance(result["user"], dict) and not result["user"].get("error"):
+        try:
+            with httpx.Client(timeout=20) as client:
+                resp = client.get(
+                    f"{GRAPH_BASE_URL}/users/{quote(str(user_id), safe='')}",
+                    headers=_headers(token),
+                    params={"$select": "id,signInActivity"},
+                )
+                resp.raise_for_status()
+                sia = (resp.json() or {}).get("signInActivity") or {}
+            result["user"]["last_sign_in_overall"] = sia.get("lastSignInDateTime")
+            result["user"]["last_non_interactive"] = sia.get("lastNonInteractiveSignInDateTime")
+        except Exception:  # pragma: no cover - signInActivity unavailable (perm/license)
+            pass
+
+    # 2) App-specific sign-ins for this user (single page, newest first).
+    if app_id:
+        try:
+            with httpx.Client(timeout=25) as client:
+                resp = client.get(
+                    f"{GRAPH_BASE_URL}/auditLogs/signIns",
+                    headers=_headers(token),
+                    params={
+                        "$filter": f"appId eq '{app_id}' and userId eq '{user_id}'",
+                        "$top": "50",
+                        "$orderby": "createdDateTime desc",
+                    },
+                )
+                resp.raise_for_status()
+                payload = resp.json()
+            rows = payload.get("value", [])
+            recent = [
+                {
+                    "created_at": r.get("createdDateTime"),
+                    "success": ((r.get("status") or {}).get("errorCode") == 0),
+                    "ip": r.get("ipAddress"),
+                    "client_app": r.get("clientAppUsed"),
+                    "device": (r.get("deviceDetail") or {}).get("operatingSystem"),
+                    "location": ", ".join(
+                        p for p in [(r.get("location") or {}).get("city"), (r.get("location") or {}).get("countryOrRegion")] if p
+                    ),
+                }
+                for r in rows[:20]
+            ]
+            result["app_signins"] = {
+                "status": "ok",
+                "error": None,
+                "count": len(rows),
+                "capped": bool(payload.get("@odata.nextLink")),
+                "last": rows[0].get("createdDateTime") if rows else None,
+                "recent": recent,
+            }
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            result["app_signins"] = {
+                "status": "not_accessible" if code in {401, 403} else "failed",
+                "error": _graph_error_message(exc),
+                "count": 0,
+                "capped": False,
+                "last": None,
+                "recent": [],
+            }
+        except Exception as exc:  # pragma: no cover
+            result["app_signins"] = {"status": "failed", "error": str(exc)[:200], "count": 0, "capped": False, "last": None, "recent": []}
+
+    # Resolve the user's role-assignable group memberships once so both the active and
+    # eligible sections can attribute group-derived roles (a big blind spot otherwise:
+    # e.g. Global Admin granted to a group rather than directly to the user).
+    group_ids, group_names = _user_group_index(user_id, token)
+
+    # 3) Active directory roles — direct + group-derived (PIM-aware schedule instances).
+    r_status, r_err, r_roles = _collect_role_assignments(
+        "/roleManagement/directory/roleAssignmentScheduleInstances", user_id, group_ids, group_names, token
+    )
+    if r_status != "ok":
+        # Fallback for non-P2 tenants: raw roleAssignments (direct-only, needs a $filter).
+        fb_status, fb_rows, fb_err = _try_graph_get_all(
+            "/roleManagement/directory/roleAssignments",
+            token,
+            params={"$filter": f"principalId eq '{user_id}'", "$expand": "roleDefinition"},
+        )
+        if fb_status == "ok":
+            r_status, r_err = "ok", None
+            r_roles = {}
+            for row in fb_rows:
+                role = (row.get("roleDefinition") or {}).get("displayName")
+                if role:
+                    r_roles.setdefault(role, set()).add("Direct")
+    _dir_names = sorted(r_roles.keys())
+    result["directory_roles"] = {
+        "status": r_status,
+        "error": r_err,
+        "roles": _dir_names,
+        "details": _role_details(_dir_names, {k: list(v) for k, v in r_roles.items()}),
+    }
+
+    # 4) PIM-eligible roles (just-in-time) — direct + group-derived.
+    p_status, p_err, p_roles = _collect_role_assignments(
+        "/roleManagement/directory/roleEligibilityScheduleInstances", user_id, group_ids, group_names, token
+    )
+    _pim_names = sorted(p_roles.keys())
+    result["pim_eligible_roles"] = {
+        "status": p_status,
+        "error": p_err,
+        "roles": _pim_names,
+        "details": _role_details(_pim_names, {k: list(v) for k, v in p_roles.items()}),
+    }
+
+    return result
+
+
+def get_directory_user(user_id: str) -> dict | None:
+    """Resolve a user's display name + email by object id (best-effort)."""
+    if not user_id:
+        return None
+    token = get_token()
+    try:
+        row = _graph_get(
+            f"/users/{quote(str(user_id), safe='')}",
+            token,
+            params={"$select": "id,displayName,mail,userPrincipalName"},
+        )
+    except Exception:
+        return None
+    return {
+        "id": row.get("id"),
+        "display_name": row.get("displayName"),
+        "email": row.get("mail") or row.get("userPrincipalName"),
+    }
+
+
+def probe_pim_access(sample_size: int = 3) -> dict:
+    """Phase 0 read-only feasibility probe for Privileged Access / PIM.
+
+    Confirms whether the currently-registered Azure app can read directory role
+    definitions, active role-assignment schedule instances (standing + PIM-activated),
+    and eligible (JIT) role-assignment schedule instances. Reports per-call status and
+    the Graph permission each maps to. No writes, safe against the live tenant."""
+    try:
+        token = get_token()
+    except Exception as exc:  # pragma: no cover - auth failure path
+        return {"token_acquired": False, "message": _graph_error_message(exc)}
+
+    def_status, role_defs, def_error = _try_graph_get_all(
+        "/roleManagement/directory/roleDefinitions",
+        token,
+        params={"$select": "id,displayName,isBuiltIn,isPrivileged"},
+    )
+    if def_status == "failed":
+        # Some tenants / Graph versions reject `isPrivileged` in $select (HTTP 400 —
+        # not a permission problem). Retry with a leaner projection so the verdict
+        # isn't falsely reported as NEEDS_PERMISSION.
+        def_status, role_defs, def_error = _try_graph_get_all(
+            "/roleManagement/directory/roleDefinitions",
+            token,
+            params={"$select": "id,displayName,isBuiltIn"},
+        )
+
+    active_status, active_rows, active_error = _try_graph_get_all(
+        "/roleManagement/directory/roleAssignmentScheduleInstances",
+        token,
+        params={
+            "$expand": "principal,roleDefinition",
+            "$top": "100",
+        },
+    )
+
+    eligible_status, eligible_rows, eligible_error = _try_graph_get_all(
+        "/roleManagement/directory/roleEligibilityScheduleInstances",
+        token,
+        params={
+            "$expand": "principal,roleDefinition",
+            "$top": "100",
+        },
+    )
+
+    # Fallback: raw standing assignments (works even without PIM/P2 licensing).
+    assign_status, assign_rows, assign_error = _try_graph_get_all(
+        "/roleManagement/directory/roleAssignments",
+        token,
+        params={"$expand": "principal,roleDefinition", "$top": "100"},
+    )
+
+    def _sample(rows: list[dict]) -> list[dict]:
+        out: list[dict] = []
+        for row in rows[: max(1, sample_size)]:
+            principal = row.get("principal") or {}
+            role = row.get("roleDefinition") or {}
+            out.append(
+                {
+                    "role": role.get("displayName"),
+                    "is_privileged": role.get("isPrivileged"),
+                    "principal": principal.get("displayName")
+                    or principal.get("userPrincipalName")
+                    or principal.get("appId"),
+                    "principal_type": (principal.get("@odata.type") or "").split(".")[-1] or None,
+                    "assignment_type": row.get("assignmentType"),
+                    "member_type": row.get("memberType"),
+                }
+            )
+        return out
+
+    blocked: list[str] = []
+    if def_status != "ok":
+        blocked.append(f"roleDefinitions ({def_status})")
+    if active_status != "ok" and assign_status != "ok":
+        blocked.append(f"roleAssignmentScheduleInstances ({active_status})")
+    blocked = list(dict.fromkeys(blocked))
+
+    pim_licensed = eligible_status == "ok"
+
+    return {
+        "token_acquired": True,
+        "verdict": "GO" if not blocked else "NEEDS_PERMISSION",
+        "blocked_calls": blocked,
+        "pim_p2_detected": pim_licensed,
+        "permission_hint": (
+            "Current consent can read privileged assignments."
+            if not blocked
+            else "Add RoleManagement.Read.Directory (or RoleManagement.Read.All) and re-consent."
+        ),
+        "role_definitions": {
+            "status": def_status,
+            "error": def_error,
+            "count": len(role_defs),
+            "privileged_count": len([r for r in role_defs if r.get("isPrivileged")]),
+            "permission": "RoleManagement.Read.Directory",
+        },
+        "active_assignments": {
+            "status": active_status,
+            "error": active_error,
+            "count": len(active_rows),
+            "sample": _sample(active_rows),
+            "note": "assignmentType 'Assigned' = standing/permanent, 'Activated' = PIM just-in-time.",
+        },
+        "eligible_assignments": {
+            "status": eligible_status,
+            "error": eligible_error,
+            "count": len(eligible_rows),
+            "sample": _sample(eligible_rows),
+            "note": "Requires Entra ID P2 / PIM. Empty or 'forbidden' likely means no P2.",
+        },
+        "standing_assignments_fallback": {
+            "status": assign_status,
+            "error": assign_error,
+            "count": len(assign_rows),
+            "note": "Raw roleAssignments works without P2; use if schedule instances are unavailable.",
+        },
+        "graph_endpoints_used": [
+            "GET /roleManagement/directory/roleDefinitions",
+            "GET /roleManagement/directory/roleAssignmentScheduleInstances",
+            "GET /roleManagement/directory/roleEligibilityScheduleInstances",
+            "GET /roleManagement/directory/roleAssignments",
+        ],
+    }
+
+
+def probe_app_review_access(sample_size: int = 2) -> dict:
+    """Phase 0 read-only feasibility probe for Application Review.
+
+    Confirms the currently-registered Azure app can read service principals, SP owners,
+    app role assignments, and group members, and reports per-call status + the Graph
+    permission each maps to. No database writes, safe to run against the live tenant."""
+    try:
+        token = get_token()
+    except Exception as exc:  # pragma: no cover - auth failure path
+        return {"token_acquired": False, "message": _graph_error_message(exc)}
+
+    sp_status, sp_rows, sp_error = _try_graph_get_all(
+        "/servicePrincipals",
+        token,
+        params={"$select": ENTERPRISE_APP_SELECT, "$top": "999"},
+    )
+    app_rows = [r for r in sp_rows if r.get("displayName") and (r.get("servicePrincipalType") == "Application")]
+    sso_rows = [r for r in app_rows if _sso_enabled(r)]
+
+    samples: list[dict] = []
+    for sp in (sso_rows or app_rows)[: max(1, sample_size)]:
+        sp_id = sp.get("id")
+        roles = _app_role_map(sp)
+        own_status, owners, own_error = _try_graph_get_all(
+            f"/servicePrincipals/{quote(str(sp_id), safe='')}/owners",
+            token,
+            params={"$select": "id,displayName,mail,userPrincipalName"},
+        )
+        assignments = get_app_assignments(str(sp_id), roles)
+        group_members = None
+        if assignments["groups"]:
+            first_group = assignments["groups"][0]
+            gm = get_group_members(str(first_group.get("principal_id")), limit=5)
+            group_members = {
+                "group": first_group.get("principal_display_name"),
+                "status": gm["status"],
+                "error": gm["error"],
+                "member_count": gm["count"],
+                "sample_members": gm["members"][:3],
+            }
+        samples.append(
+            {
+                "app": sp.get("displayName"),
+                "sp_object_id": sp_id,
+                "sso_mode": sp.get("preferredSingleSignOnMode"),
+                "owners": {"status": own_status, "error": own_error, "count": len(owners), "sample": owners[:3]},
+                "assignments": {
+                    "status": assignments["status"],
+                    "error": assignments["error"],
+                    "direct_user_count": len(assignments["users"]),
+                    "group_count": len(assignments["groups"]),
+                    "sample_users": assignments["users"][:3],
+                    "sample_groups": assignments["groups"][:3],
+                },
+                "group_members": group_members,
+            }
+        )
+
+    # Roll up a simple GO / NO-GO verdict from the per-call statuses observed.
+    blocked: list[str] = []
+    if sp_status != "ok":
+        blocked.append(f"servicePrincipals ({sp_status})")
+    for sample in samples:
+        if sample["owners"]["status"] not in {"ok"}:
+            blocked.append(f"owners ({sample['owners']['status']})")
+        if sample["assignments"]["status"] not in {"ok"}:
+            blocked.append(f"appRoleAssignedTo ({sample['assignments']['status']})")
+        if sample["group_members"] and sample["group_members"]["status"] not in {"ok"}:
+            blocked.append(f"group members ({sample['group_members']['status']})")
+    blocked = list(dict.fromkeys(blocked))
+
+    return {
+        "token_acquired": True,
+        "verdict": "GO" if not blocked else "NEEDS_PERMISSION",
+        "blocked_calls": blocked,
+        "permission_hint": (
+            "Current consent is sufficient."
+            if not blocked
+            else "Add Application.Read.All (and re-consent) for SP owners/app config; "
+            "Directory.Read.All / Group.Read.All cover the rest."
+        ),
+        "service_principals": {
+            "status": sp_status,
+            "error": sp_error,
+            "total_application_count": len(app_rows),
+            "sso_enabled_count": len(sso_rows),
+            "permission": "Directory.Read.All",
+        },
+        "samples": samples,
+        "graph_endpoints_used": [
+            "GET /servicePrincipals",
+            "GET /servicePrincipals/{id}/owners",
+            "GET /servicePrincipals/{id}/appRoleAssignedTo",
+            "GET /groups/{id}/members",
+        ],
     }

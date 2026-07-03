@@ -15,6 +15,7 @@ const badgeVariants = cva(
         yellow: "border-amber-100 bg-amber-50 text-amber-700",
         red: "border-rose-100 bg-rose-50 text-rose-700",
         blue: "border-sky-100 bg-sky-50 text-sky-700",
+        violet: "border-violet-100 bg-violet-50 text-violet-700",
         gray: "border-slate-200 bg-slate-100 text-slate-600",
       },
     },

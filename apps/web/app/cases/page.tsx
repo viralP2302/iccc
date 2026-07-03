@@ -5,12 +5,14 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { api, type CaseRecord, formatDateTime, formatRequestLabel, toTitleLabel } from "@/lib/api";
+import { ApprovalsInbox } from "@/components/cases/approvals-inbox";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const statusOptions = [
   { label: "All statuses", value: "" },
@@ -80,8 +82,17 @@ function CasesContent() {
     });
   }, [accessType, cases, fromDate, toDate]);
 
+  const initialTab = searchParams.get("tab") === "approvals" ? "approvals" : "queue";
+
   return (
     <section className="space-y-6">
+      <Tabs defaultValue={initialTab} className="space-y-6">
+        <TabsList>
+          <TabsTrigger value="queue">Request Queue</TabsTrigger>
+          <TabsTrigger value="approvals">Approvals</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="queue" className="space-y-6">
       {successType ? (
         <Card className="border-emerald-200 bg-[linear-gradient(135deg,#ecfdf5,white)]">
           <CardContent className="flex flex-col gap-4 p-6 md:flex-row md:items-center md:justify-between">
@@ -193,6 +204,12 @@ function CasesContent() {
           </div>
         </CardContent>
       </Card>
+        </TabsContent>
+
+        <TabsContent value="approvals">
+          <ApprovalsInbox />
+        </TabsContent>
+      </Tabs>
     </section>
   );
 }

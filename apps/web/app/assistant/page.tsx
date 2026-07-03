@@ -630,6 +630,7 @@ export default function AssistantPage() {
 
   const openRemoveAccessFlow = (email: string, displayName: string, appName?: string) => {
     const params = new URLSearchParams({
+      tab: "remove",
       email,
       name: displayName,
       step: "2",
@@ -637,7 +638,7 @@ export default function AssistantPage() {
     if (appName) {
       params.set("app", appName);
     }
-    router.push(`/remove-access?${params.toString()}`);
+    router.push(`/add-access?${params.toString()}`);
   };
 
   const appendAssistantEnvelope = (envelope: AgentResponseEnvelope) => {
@@ -659,15 +660,14 @@ export default function AssistantPage() {
     const actionRoutes: Record<string, string> = {
       open_dashboard: "/dashboard",
       open_requests: "/cases",
-      open_approvals: "/approvals",
+      open_approvals: "/cases",
       open_onboarding: "/onboarding",
-      open_offboarding: "/offboarding",
+      open_offboarding: "/onboarding",
       open_add_access: "/add-access",
-      open_remove_access: "/remove-access",
+      open_remove_access: "/add-access",
       open_cost_optimization: "/cost-optimization",
       open_audit_log: "/audit",
-      open_soc_triage: "/soc-triage",
-      open_access_reviews: "/access-review",
+      open_application_review: "/app-review",
     };
     const action = envelope.action || "";
     const pathname = actionRoutes[action];
@@ -691,8 +691,17 @@ export default function AssistantPage() {
       router.push(`/cases/${encodeURIComponent(envelope.case_number)}`);
       return;
     }
-    if (action === "open_approvals" && envelope.case_number && !params.has("case")) {
-      params.set("case", envelope.case_number);
+    if (action === "open_approvals") {
+      params.set("tab", "approvals");
+      if (envelope.case_number && !params.has("case")) {
+        params.set("case", envelope.case_number);
+      }
+    }
+    if (action === "open_offboarding") {
+      params.set("tab", "offboarding");
+    }
+    if (action === "open_remove_access") {
+      params.set("tab", "remove");
     }
     router.push(`${pathname}${params.toString() ? `?${params.toString()}` : ""}`);
   };
@@ -1097,7 +1106,7 @@ export default function AssistantPage() {
 
               <div className="mt-4 flex flex-wrap gap-2">
                 <Button onClick={() => router.push(`/add-access?email=${encodeURIComponent(graphUser.email)}`)}>Add Access</Button>
-                <Button variant="outline" onClick={() => router.push(`/remove-access?email=${encodeURIComponent(graphUser.email)}`)}>
+                <Button variant="outline" onClick={() => router.push(`/add-access?tab=remove&email=${encodeURIComponent(graphUser.email)}`)}>
                   Remove Access
                 </Button>
                 <Button

@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowRightLeft,
   Bot,
+  Building2,
   CircleDollarSign,
   Cloud,
   DollarSign,
@@ -21,13 +22,13 @@ import {
 import { useRouter, useSearchParams } from "next/navigation";
 
 import { InfrastructureCostView } from "@/components/cost/InfrastructureCostView";
-import { useAppShellTopbarActions } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { api, formatCurrency, formatDateTime, type CostOptimizationApp, type GraphUserResult, type UserCostOptimization } from "@/lib/api";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { api, formatCurrency, formatDateTime, type CostOptimizationApp, type CostTenant, type GraphUserResult, type UserCostOptimization } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 function getItemIcon(name: string) {
@@ -133,20 +134,39 @@ function CostOptimizationContent() {
   const [costError, setCostError] = useState<string | null>(null);
   const [loadingCost, setLoadingCost] = useState(false);
   const [activeItem, setActiveItem] = useState<CostOptimizationApp | null>(null);
-  // The active view (personal "user" vs "org") is persisted in the URL (?view=)
+  const [tenants, setTenants] = useState<CostTenant[]>([]);
+  const [multiTenant, setMultiTenant] = useState(false);
+  // The active view (org vs personal "user") is persisted in the URL (?view=)
   // so deep links, browser back/forward, and the report page's "Back to Overview"
-  // all return to the same view the user was in - instead of always resetting to
-  // the personal "Find Employee" screen.
-  const [viewMode, setViewMode] = useState<"user" | "org">(
-    searchParams.get("view") === "org" ? "org" : "user",
-  );
-  const setTopbarActions = useAppShellTopbarActions();
+  // all return to the same view the user was in. Org is the default (first) tab;
+  // a ?email= deep link (e.g. from a person card) opens the User tab.
+  const [viewMode, setViewMode] = useState<"user" | "org">(() => {
+    const raw = searchParams.get("view");
+    if (raw === "user" || raw === "org") return raw;
+    return searchParams.get("email") ? "user" : "org";
+  });
 
   // Keep state in sync with the URL (handles browser back/forward + deep links).
   useEffect(() => {
-    const next = searchParams.get("view") === "org" ? "org" : "user";
-    setViewMode((prev) => (prev === next ? prev : next));
+    const raw = searchParams.get("view");
+    if (raw === "user" || raw === "org") {
+      setViewMode((prev) => (prev === raw ? prev : raw));
+    }
   }, [searchParams]);
+
+  // Connected-tenant indicator data (shown across both User and Org views).
+  useEffect(() => {
+    api
+      .getCostTenants()
+      .then((res) => {
+        setTenants(res.tenants);
+        setMultiTenant(res.multi_tenant);
+      })
+      .catch(() => {
+        setTenants([]);
+        setMultiTenant(false);
+      });
+  }, []);
 
   const selectView = useCallback(
     (mode: "user" | "org") => {
@@ -264,37 +284,6 @@ function CostOptimizationContent() {
     void handleSearch(cleanedEmail);
   }, [searchParams]);
 
-  useEffect(() => {
-    if (!setTopbarActions) return;
-
-    setTopbarActions(
-      <div className="inline-flex rounded-xl border border-stone-200 bg-white/80 p-1 shadow-sm backdrop-blur">
-        <button
-          className={cn(
-            "rounded-lg px-3 py-1.5 text-sm font-semibold transition sm:px-4",
-            viewMode === "user" ? "bg-stone-950 text-white shadow-sm" : "text-stone-500 hover:text-stone-950",
-          )}
-          onClick={() => selectView("user")}
-          type="button"
-        >
-          User View
-        </button>
-        <button
-          className={cn(
-            "rounded-lg px-3 py-1.5 text-sm font-semibold transition sm:px-4",
-            viewMode === "org" ? "bg-[#8bd80b] text-[#10100f] shadow-sm" : "text-stone-500 hover:text-stone-950",
-          )}
-          onClick={() => selectView("org")}
-          type="button"
-        >
-          Org View
-        </button>
-      </div>,
-    );
-
-    return () => setTopbarActions(null);
-  }, [setTopbarActions, viewMode, selectView]);
-
   const launchRemovalRequest = (item: CostOptimizationApp) => {
     if (!selectedEmployee) return;
     const noteParts = [
@@ -309,13 +298,14 @@ function CostOptimizationContent() {
     ].filter(Boolean);
 
     const params = new URLSearchParams({
+      tab: "remove",
       email: selectedEmployee.email,
       app: item.app,
       reason: "Unused access",
       notes: noteParts.join(" "),
       step: "2",
     });
-    router.push(`/remove-access?${params.toString()}`);
+    router.push(`/add-access?${params.toString()}`);
   };
 
   const summary = costData?.summary;
@@ -323,10 +313,43 @@ function CostOptimizationContent() {
 
   return (
     <section className="space-y-6">
-      {viewMode === "org" ? (
-        <InfrastructureCostView />
-      ) : (
-        <>
+      <Tabs value={viewMode} onValueChange={(value) => selectView(value as "user" | "org")} className="space-y-6">
+        <TabsList>
+          <TabsTrigger value="org">Org View</TabsTrigger>
+          <TabsTrigger value="user">User View</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="org">
+          <InfrastructureCostView />
+        </TabsContent>
+
+        <TabsContent value="user" className="space-y-6">
+      {tenants.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-[#d4ec9d] bg-white/80 px-4 py-3 text-sm shadow-sm backdrop-blur-sm">
+          <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <Building2 className="h-3.5 w-3.5" />
+            {multiTenant ? "Connected tenants" : "Connected tenant"}
+          </span>
+          {tenants.map((t) => (
+            <span
+              key={t.key}
+              className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700"
+              title={t.subscription_count > 0 ? `Connected · ${t.subscription_count} subscription(s)` : "Configured but no data synced yet"}
+            >
+              <span className={cn("h-2 w-2 rounded-full", t.subscription_count > 0 ? "bg-[#7bbf00]" : "bg-amber-400")} />
+              {t.label}
+              <span className="text-slate-400">
+                {t.subscription_count > 0 ? `· ${t.subscription_count} subs` : "· no data yet"}
+              </span>
+            </span>
+          ))}
+          {!multiTenant ? (
+            <span className="text-[11px] text-slate-400">
+              Add a second tenant&apos;s service principal (AZURE_DEV_*) to track another billing account.
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       {activeItem && selectedEmployee ? (
         <div
           aria-modal="true"
@@ -733,8 +756,8 @@ function CostOptimizationContent() {
           ) : null}
         </div>
       ) : null}
-        </>
-      )}
+        </TabsContent>
+      </Tabs>
     </section>
   );
 }

@@ -195,6 +195,7 @@ async def agent_message(body: AgentMessageRequest, request: Request, db: Session
                 "actor_email": user_email,
                 "actor_name": user_email,
                 "action": "assistant_rate_limited",
+                "source": "assistant",
                 "resource": session_id,
                 "details": str(exc.detail),
                 "ip_address": request.client.host if request.client else None,
@@ -211,6 +212,7 @@ async def agent_message(body: AgentMessageRequest, request: Request, db: Session
                 "actor_email": user_email,
                 "actor_name": user_email,
                 "action": "assistant_guardrail_blocked",
+                "source": "assistant",
                 "resource": session_id,
                 "details": str(exc),
                 "ip_address": request.client.host if request.client else None,
@@ -240,6 +242,7 @@ async def agent_message(body: AgentMessageRequest, request: Request, db: Session
                 "actor_email": user_email,
                 "actor_name": user_email,
                 "action": "assistant_scope_blocked",
+                "source": "assistant",
                 "resource": session_id,
                 "details": out_of_scope_reason,
                 "ip_address": request.client.host if request.client else None,
@@ -247,7 +250,7 @@ async def agent_message(body: AgentMessageRequest, request: Request, db: Session
             },
         )
         envelope = orchestrator._error_envelope(
-            "I can help with IAM governance tasks such as access requests, approvals, onboarding, offboarding, audit, cost optimization, access reviews, and SOC triage. I cannot handle that request here.",
+            "I can help with IAM governance tasks such as access requests, approvals, onboarding, offboarding, audit, cost optimization, and access reviews. I cannot handle that request here.",
             session_id=session_id,
             conversation_id=body.conversation_id,
         )

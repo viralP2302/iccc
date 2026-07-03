@@ -1,38 +1,48 @@
 from __future__ import annotations
 
+import re
 from datetime import date, datetime, time, timedelta
 from math import ceil
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import AccessRequest
+from app.models import AuditLog
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 
-ActionType = Literal[
+# Coarse categories used for the timeline badge/dot + the action filter. Real
+# audit rows carry a free-form `action`; we bucket them for display.
+ActionCategory = Literal[
     "access_granted",
     "access_removed",
     "case_created",
     "case_approved",
     "case_rejected",
+    "notification",
+    "config_change",
+    "other",
 ]
 RiskLevel = Literal["high", "medium", "low"]
 AuditStatus = Literal["success", "pending", "failed"]
 
-PENDING_STATUSES = {"pending", "in_review", "submitted"}
-SUCCESS_STATUSES = {"approved", "completed"}
-UNSUPPORTED_ACTIONS = {"login", "policy_change"}
+# Looks like a case number, e.g. EASYO-123 (used to link back to the case page).
+_CASE_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d+$")
+
+_FAILED_STATUSES = {"failed", "error", "rejected"}
+_PENDING_STATUSES = {"pending", "in_review", "submitted", "building"}
 
 
 class AuditTimelineLog(BaseModel):
     id: str
     timestamp: datetime
-    action_type: ActionType
+    source: str
+    action: str
+    action_type: ActionCategory
     actor: str
     target_user: str
     resource: str
@@ -56,6 +66,8 @@ class AuditStatsResponse(BaseModel):
     access_removed_today: int
     high_risk_events: int
     pending_reviews: int
+    # source -> count over the whole (unfiltered) trail, powers the source filter
+    sources: dict[str, int] = {}
 
 
 def _parse_iso_date(value: str | None, end_of_day: bool = False) -> datetime | None:
@@ -68,129 +80,102 @@ def _parse_iso_date(value: str | None, end_of_day: bool = False) -> datetime | N
     return datetime.combine(parsed_date, time.max if end_of_day else time.min)
 
 
-def _event_timestamp(case: AccessRequest) -> datetime:
-    if case.status in {*SUCCESS_STATUSES, "rejected"}:
-        return case.updated_at or case.created_at
-    return case.created_at
-
-
-def _action_type(case: AccessRequest) -> ActionType:
-    status = (case.status or "").lower()
-    request_type = (case.request_type or "").lower()
-    workflow_type = (case.workflow_type or "").lower()
-
-    if status in PENDING_STATUSES:
-        return "case_created"
-    if status == "rejected":
+def _categorize(action: str) -> ActionCategory:
+    a = (action or "").lower()
+    if "reject" in a:
         return "case_rejected"
-    if status in SUCCESS_STATUSES and request_type == "add_access":
-        return "access_granted"
-    if status in SUCCESS_STATUSES and (request_type == "remove_access" or workflow_type == "offboarding"):
+    if "approve" in a:
+        return "case_approved"
+    if "remove" in a or "offboard" in a or "revoke" in a or "delete" in a:
         return "access_removed"
-    return "case_approved"
+    if "grant" in a or "provision" in a or "add_access" in a or "assigned" in a:
+        return "access_granted"
+    if "created" in a or "create" in a or "request" in a or "submitted" in a:
+        return "case_created"
+    if "notif" in a or "reminder" in a or "email" in a or "teams" in a or "anomaly" in a or "alert" in a:
+        return "notification"
+    if "updated" in a or "update" in a or "rule" in a or "config" in a or "tag" in a:
+        return "config_change"
+    return "other"
 
 
-def _risk_level(case: AccessRequest) -> RiskLevel:
-    status = (case.status or "").lower()
-    if status == "rejected":
+def _risk_level(log: AuditLog, category: ActionCategory) -> RiskLevel:
+    status = (log.status or "").lower()
+    if status in _FAILED_STATUSES or category == "case_rejected":
         return "high"
-    if status in PENDING_STATUSES:
+    if status in _PENDING_STATUSES:
         return "medium"
     return "low"
 
 
-def _audit_status(case: AccessRequest) -> AuditStatus:
-    status = (case.status or "").lower()
-    if status in SUCCESS_STATUSES:
-        return "success"
-    if status == "rejected":
+def _audit_status(log: AuditLog) -> AuditStatus:
+    status = (log.status or "").lower()
+    if status in _FAILED_STATUSES:
         return "failed"
-    return "pending"
+    if status in _PENDING_STATUSES:
+        return "pending"
+    return "success"
 
 
-def _resource(case: AccessRequest) -> str:
-    return case.application or "Workflow package"
+def _case_number(resource: str | None) -> str:
+    resource = (resource or "").strip()
+    return resource if _CASE_RE.match(resource) else ""
 
 
-def _details(case: AccessRequest, action_type: ActionType) -> str:
-    resource = _resource(case)
-    target = case.employee_email
-    case_number = case.case_number
-
-    if action_type == "access_granted":
-        return f"Access to {resource} granted for {target}"
-    if action_type == "access_removed":
-        return f"Access to {resource} removed for {target}"
-    if action_type == "case_rejected":
-        return f"Access request {case_number} rejected for {target}"
-    if action_type == "case_approved":
-        return f"Access request {case_number} approved for {target}"
-    return f"New access request {case_number} created for {target}"
-
-
-def _to_log(case: AccessRequest) -> AuditTimelineLog:
-    action_type = _action_type(case)
+def _to_log(log: AuditLog) -> AuditTimelineLog:
+    category = _categorize(log.action)
+    resource = log.resource or ""
+    case_number = _case_number(resource)
     return AuditTimelineLog(
-        id=str(case.id),
-        timestamp=_event_timestamp(case),
-        action_type=action_type,
-        actor=case.assigned_to_email or case.requested_by_email or "System",
-        target_user=case.employee_email,
-        resource=_resource(case),
-        case_number=case.case_number,
-        risk_level=_risk_level(case),
-        status=_audit_status(case),
-        details=_details(case, action_type),
+        id=str(log.id),
+        timestamp=log.timestamp,
+        source=log.source or "system",
+        action=log.action or "",
+        action_type=category,
+        actor=log.actor_name or log.actor_email or "System",
+        target_user="",
+        resource="" if case_number else resource,
+        case_number=case_number,
+        risk_level=_risk_level(log, category),
+        status=_audit_status(log),
+        details=log.details or log.action or "",
     )
 
 
-def _base_query(db: Session):
-    return db.query(AccessRequest).filter(AccessRequest.status != "draft")
-
-
-def _filtered_logs(
+def _filtered_query(
     db: Session,
     search: str | None = None,
     action_type: str | None = None,
-    risk_level: str | None = None,
+    source: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
-) -> list[AuditTimelineLog]:
-    if action_type in UNSUPPORTED_ACTIONS:
-        return []
+):
+    query = db.query(AuditLog)
 
-    query = _base_query(db)
+    if source:
+        query = query.filter(AuditLog.source == source)
 
     if search:
         pattern = f"%{search.strip()}%"
         query = query.filter(
             or_(
-                AccessRequest.employee_name.ilike(pattern),
-                AccessRequest.employee_email.ilike(pattern),
-                AccessRequest.requested_by_email.ilike(pattern),
-                AccessRequest.assigned_to_email.ilike(pattern),
-                AccessRequest.application.ilike(pattern),
-                AccessRequest.case_number.ilike(pattern),
-                AccessRequest.request_type.ilike(pattern),
-                AccessRequest.status.ilike(pattern),
+                AuditLog.actor_name.ilike(pattern),
+                AuditLog.actor_email.ilike(pattern),
+                AuditLog.action.ilike(pattern),
+                AuditLog.resource.ilike(pattern),
+                AuditLog.details.ilike(pattern),
+                AuditLog.source.ilike(pattern),
             )
         )
 
     from_dt = _parse_iso_date(date_from)
-    to_dt = _parse_iso_date(date_to, end_of_day=True)
-    rows = query.order_by(AccessRequest.updated_at.desc(), AccessRequest.created_at.desc()).all()
-
-    logs = [_to_log(row) for row in rows]
-    if action_type:
-        logs = [item for item in logs if item.action_type == action_type]
-    if risk_level:
-        logs = [item for item in logs if item.risk_level == risk_level]
     if from_dt:
-        logs = [item for item in logs if item.timestamp >= from_dt]
+        query = query.filter(AuditLog.timestamp >= from_dt)
+    to_dt = _parse_iso_date(date_to, end_of_day=True)
     if to_dt:
-        logs = [item for item in logs if item.timestamp <= to_dt]
+        query = query.filter(AuditLog.timestamp <= to_dt)
 
-    return sorted(logs, key=lambda item: item.timestamp, reverse=True)
+    return query.order_by(AuditLog.timestamp.desc())
 
 
 @router.get("/logs", response_model=AuditLogsResponse)
@@ -200,19 +185,29 @@ def list_audit_logs(
     search: str | None = Query(default=None),
     action_type: str | None = Query(default=None),
     risk_level: str | None = Query(default=None),
+    source: str | None = Query(default=None),
     date_from: str | None = Query(default=None),
     date_to: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> AuditLogsResponse:
     page = max(1, page)
     page_size = min(max(1, page_size), 1000)
-    logs = _filtered_logs(db, search, action_type, risk_level, date_from, date_to)
+
+    query = _filtered_query(db, search, action_type, source, date_from, date_to)
+    rows = query.all()
+    logs = [_to_log(row) for row in rows]
+
+    # action_type / risk_level are derived, so filter them post-mapping.
+    if action_type:
+        logs = [item for item in logs if item.action_type == action_type]
+    if risk_level:
+        logs = [item for item in logs if item.risk_level == risk_level]
+
     total = len(logs)
     total_pages = max(1, ceil(total / page_size)) if total else 0
     start = (page - 1) * page_size
-    end = start + page_size
     return AuditLogsResponse(
-        logs=logs[start:end],
+        logs=logs[start : start + page_size],
         total=total,
         page=page,
         page_size=page_size,
@@ -222,15 +217,23 @@ def list_audit_logs(
 
 @router.get("/stats", response_model=AuditStatsResponse)
 def get_audit_stats(db: Session = Depends(get_db)) -> AuditStatsResponse:
-    logs = _filtered_logs(db)
+    rows = db.query(AuditLog).all()
+    logs = [_to_log(row) for row in rows]
+
     today = datetime.utcnow().date()
     seven_days_ago = datetime.combine(today - timedelta(days=7), time.min)
-
     today_logs = [item for item in logs if item.timestamp.date() == today]
+
+    source_counts = dict(
+        db.query(AuditLog.source, func.count()).group_by(AuditLog.source).all()
+    )
+    sources = {(src or "system"): count for src, count in source_counts.items()}
+
     return AuditStatsResponse(
         total_actions_today=len(today_logs),
-        access_granted_today=sum(1 for item in today_logs if item.action_type == "access_granted"),
-        access_removed_today=sum(1 for item in today_logs if item.action_type == "access_removed"),
-        high_risk_events=sum(1 for item in logs if item.action_type == "case_rejected" and item.timestamp >= seven_days_ago),
-        pending_reviews=sum(1 for item in logs if item.status == "pending"),
+        access_granted_today=sum(1 for i in today_logs if i.action_type == "access_granted"),
+        access_removed_today=sum(1 for i in today_logs if i.action_type == "access_removed"),
+        high_risk_events=sum(1 for i in logs if i.risk_level == "high" and i.timestamp >= seven_days_ago),
+        pending_reviews=sum(1 for i in logs if i.status == "pending"),
+        sources=sources,
     )

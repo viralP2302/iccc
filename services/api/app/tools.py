@@ -16,13 +16,6 @@ from app import crud, graph_client, jira_client, teams_client
 from app.config import settings
 from app.database import get_db
 from app.models import AccessRequest, AuditLog, Conversation
-from app.services.soc_triage_service import (
-    SocActor,
-    get_alert_or_404 as soc_get_alert_or_404,
-    list_alerts as soc_list_alerts,
-    record_decision as soc_record_decision,
-    similar_alerts as soc_similar_alerts,
-)
 from app.services.cost_intelligence_service import build_user_cost_profile
 from app.schemas import (
     MCPToolDefinition,
@@ -164,49 +157,6 @@ MCP_TOOLS: list[MCPToolDefinition] = [
                 "escalation": {"type": "boolean"},
             },
             "required": ["recipient_email", "case_number", "notification_type"],
-        },
-    ),
-    MCPToolDefinition(
-        name="soc-list-alerts",
-        description="List tenant-scoped SOC alerts from local Sentinel triage memory.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "tenant_id": {"type": "string"},
-                "severity": {"type": "string"},
-                "rule": {"type": "string"},
-                "entity": {"type": "string"},
-                "decision": {"type": "string"},
-            },
-            "required": ["tenant_id"],
-        },
-    ),
-    MCPToolDefinition(
-        name="soc-similar-alerts",
-        description="Return similar historical SOC alerts and prior analyst closure memory for a confirmed alert id.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "tenant_id": {"type": "string"},
-                "alert_id": {"type": "string"},
-            },
-            "required": ["tenant_id", "alert_id"],
-        },
-    ),
-    MCPToolDefinition(
-        name="soc-record-decision",
-        description="Record the human SOC analyst's local decision. This never writes back to Sentinel.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "tenant_id": {"type": "string"},
-                "alert_id": {"type": "string"},
-                "analyst_email": {"type": "string"},
-                "decision": {"type": "string", "enum": ["false_positive", "benign_positive", "true_positive", "escalate"]},
-                "notes": {"type": "string"},
-                "triage_run_id": {"type": "string"},
-            },
-            "required": ["tenant_id", "alert_id", "analyst_email", "decision"],
         },
     ),
 ]
@@ -559,6 +509,7 @@ def create_case_tool_logic(db: Session, body: ToolCreateCaseRequest) -> ToolCrea
                 "actor_email": body.requester_email,
                 "actor_name": _requester_name(body.requester_email),
                 "action": "teams_notification",
+                "source": "assistant",
                 "resource": request.case_number,
                 "details": notification_message,
                 "status": "sent" if notification_sent else "failed",
@@ -571,6 +522,7 @@ def create_case_tool_logic(db: Session, body: ToolCreateCaseRequest) -> ToolCrea
             "actor_email": body.requester_email,
             "actor_name": _requester_name(body.requester_email),
             "action": "case_created",
+            "source": "assistant",
             "resource": request.case_number,
             "details": f"{body.action_type} for {body.target_upn}",
             "status": request.status,
@@ -745,6 +697,7 @@ def notify_tool_logic(db: Session, body: ToolNotifyRequestV2) -> ToolNotifyRespo
             "actor_email": case.requested_by_email,
             "actor_name": case.requested_by_name,
             "action": "notification_sent",
+            "source": "assistant",
             "resource": body.case_number,
             "details": f"{body.notification_type}: {message}",
             "status": "success" if delivered else "failed",
@@ -796,68 +749,6 @@ def call_mcp_tool(name: str, tool_input: dict[str, Any], db: Session) -> dict[st
         return suggestions_tool_logic(db, str(tool_input.get("role", "")), str(tool_input.get("department", ""))).model_dump()
     if name == "notify":
         return notify_tool_logic(db, ToolNotifyRequestV2.model_validate(tool_input)).model_dump()
-    if name == "soc-list-alerts":
-        analyst_email = str(tool_input.get("analyst_email") or settings.default_operator_email or "")
-        if not analyst_email:
-            raise HTTPException(status_code=400, detail="Analyst email is not configured. Set DEFAULT_OPERATOR_EMAIL until SSO is enabled.")
-        actor = SocActor(
-            email=analyst_email,
-            role="security_analyst",
-            tenant_id=str(tool_input.get("tenant_id") or settings.default_tenant_id),
-        )
-        rows, total = soc_list_alerts(
-            db,
-            actor,
-            severity=tool_input.get("severity"),
-            rule=tool_input.get("rule"),
-            entity=tool_input.get("entity"),
-            decision=tool_input.get("decision"),
-        )
-        return {
-            "success": True,
-            "total": total,
-            "alerts": [
-                {
-                    "id": str(row["alert"].id),
-                    "title": row["alert"].title,
-                    "severity": row["alert"].severity,
-                    "rule_name": row["alert"].rule_name,
-                    "latest_decision": row.get("latest_decision"),
-                }
-                for row in rows
-            ],
-        }
-    if name == "soc-similar-alerts":
-        analyst_email = str(tool_input.get("analyst_email") or settings.default_operator_email or "")
-        if not analyst_email:
-            raise HTTPException(status_code=400, detail="Analyst email is not configured. Set DEFAULT_OPERATOR_EMAIL until SSO is enabled.")
-        actor = SocActor(
-            email=analyst_email,
-            role="security_analyst",
-            tenant_id=str(tool_input.get("tenant_id") or settings.default_tenant_id),
-        )
-        alert = soc_get_alert_or_404(db, actor, UUID(str(tool_input.get("alert_id"))))
-        return {"success": True, "similar_alerts": [item.model_dump(mode="json") for item in soc_similar_alerts(db, actor, alert)]}
-    if name == "soc-record-decision":
-        analyst_email = str(tool_input.get("analyst_email") or settings.default_operator_email or "")
-        if not analyst_email:
-            raise HTTPException(status_code=400, detail="Analyst email is not configured. Set DEFAULT_OPERATOR_EMAIL until SSO is enabled.")
-        actor = SocActor(
-            email=analyst_email,
-            role="security_analyst",
-            tenant_id=str(tool_input.get("tenant_id") or settings.default_tenant_id),
-        )
-        triage_run_id = UUID(str(tool_input["triage_run_id"])) if tool_input.get("triage_run_id") else None
-        alert = soc_get_alert_or_404(db, actor, UUID(str(tool_input.get("alert_id"))))
-        decision = soc_record_decision(
-            db,
-            actor,
-            alert,
-            str(tool_input.get("decision")),
-            tool_input.get("notes"),
-            triage_run_id,
-        )
-        return {"success": True, "decision_id": str(decision.id), "decision": decision.decision}
     raise KeyError(name)
 
 

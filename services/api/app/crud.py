@@ -238,6 +238,7 @@ def update_access_request_status(
             "actor_email": actor_email,
             "actor_name": actor_name,
             "action": log_action,
+            "source": "approvals",
             "resource": case_number,
             "details": notes or f"Status changed to {request.status}",
         },
@@ -312,6 +313,7 @@ def get_audit_logs(
 
 
 def create_audit_log(db: Session, data: dict) -> AuditLog:
+    data.setdefault("source", "system")
     log = AuditLog(**data)
     db.add(log)
     db.commit()
