@@ -1,0 +1,74 @@
+# syntax=docker/dockerfile:1
+
+# =============================================================================
+# Production image for the Next.js web app.
+#
+# Two stages on purpose:
+#   1. builder  -> runs `next build` ONCE to produce an optimized, minified,
+#                  pre-compiled bundle (.next/standalone).
+#   2. runner   -> serves that finished bundle with `node server.js`. No dev
+#                  compiler, no file watcher, no HMR - just fast static serving.
+#
+# This is deliberately NOT `next dev` (see apps/web/Dockerfile, dev-only).
+# Dev compiles on every request and keeps a compiler resident in memory:
+# slow, memory-hungry, and it leaks source maps/errors. Never ship it to prod.
+# =============================================================================
+
+# ---- Stage 1: build the optimized production bundle -------------------------
+FROM node:20-alpine AS builder
+WORKDIR /app
+
+# IMPORTANT: NEXT_PUBLIC_* values are INLINED into the client bundle at BUILD
+# time - they are not read at runtime. They must be supplied here as build args,
+# e.g.  docker build -f Dockerfile.prod \
+#         --build-arg NEXT_PUBLIC_APP_URL=https://int.iccc.inception42.app \
+#         --build-arg NEXT_PUBLIC_API_URL=https://int.iccc.inception42.app ...
+ARG NEXT_PUBLIC_APP_URL=http://localhost:3000
+ARG NEXT_PUBLIC_API_URL=http://localhost:8000
+ARG NEXT_PUBLIC_DEMO_MODE=false
+ARG NEXT_PUBLIC_OPERATOR_EMAIL=
+ARG NEXT_PUBLIC_OPERATOR_NAME=
+ARG NEXT_PUBLIC_MANAGER_UPN=
+ARG NEXT_PUBLIC_UPN_DOMAIN=example.com
+
+ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL \
+    NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
+    NEXT_PUBLIC_DEMO_MODE=$NEXT_PUBLIC_DEMO_MODE \
+    NEXT_PUBLIC_OPERATOR_EMAIL=$NEXT_PUBLIC_OPERATOR_EMAIL \
+    NEXT_PUBLIC_OPERATOR_NAME=$NEXT_PUBLIC_OPERATOR_NAME \
+    NEXT_PUBLIC_MANAGER_UPN=$NEXT_PUBLIC_MANAGER_UPN \
+    NEXT_PUBLIC_UPN_DOMAIN=$NEXT_PUBLIC_UPN_DOMAIN \
+    NEXT_TELEMETRY_DISABLED=1
+
+# Install with the lockfile for reproducible builds.
+COPY package*.json ./
+RUN npm ci
+
+COPY . .
+RUN npm run build
+
+# ---- Stage 2: minimal runtime that just serves the built app ----------------
+FROM node:20-alpine AS runner
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
+
+# Run as a non-root user.
+RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
+
+# `output: "standalone"` bundles a minimal node server + only the node_modules
+# actually used, so we copy just three things:
+COPY --from=builder /app/public ./public
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+
+USER nextjs
+EXPOSE 3000
+
+# Runtime-only env (INTERNAL_API_BASE_URL, IAM_SKILL_SECRET, etc.) are provided
+# by the platform as application settings - they are read at request time by the
+# server-side proxy routes, so they do NOT need to be build args.
+CMD ["node", "server.js"]
