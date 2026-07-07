@@ -1,5 +1,10 @@
 export const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
 
+// AI Assistant (OpenClaw) is deferred to V2. Kept behind a flag (default off) so
+// the nav link, floating widget, and /assistant page stay hidden until OpenClaw
+// is provisioned. Flip NEXT_PUBLIC_ASSISTANT_ENABLED=true to re-enable.
+export const ASSISTANT_ENABLED = process.env.NEXT_PUBLIC_ASSISTANT_ENABLED === "true";
+
 export const DEFAULT_OPERATOR_EMAIL = process.env.NEXT_PUBLIC_OPERATOR_EMAIL || "";
 
 function nameFromEmail(email: string) {

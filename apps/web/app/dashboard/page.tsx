@@ -29,7 +29,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, formatCurrency, type DashboardIntelligence, type DashboardTeamMember } from "@/lib/api";
-import { DEFAULT_MANAGER_UPN, DEMO_MODE } from "@/lib/runtime-config";
+import { ASSISTANT_ENABLED, DEFAULT_MANAGER_UPN, DEMO_MODE } from "@/lib/runtime-config";
 import { cn } from "@/lib/utils";
 
 const DEMO_TEAM: DashboardTeamMember[] = [
@@ -521,9 +521,9 @@ export default function DashboardPage() {
                     ))
                   : sortedTeam.length > 0 ? sortedTeam.map((member) => (
                       <TableRow
-                        className="cursor-pointer transition-colors hover:bg-slate-50"
+                        className={cn("transition-colors", ASSISTANT_ENABLED && "cursor-pointer hover:bg-slate-50")}
                         key={member.upn}
-                        onClick={() => router.push(`/assistant?user=${encodeURIComponent(member.upn)}`)}
+                        onClick={ASSISTANT_ENABLED ? () => router.push(`/assistant?user=${encodeURIComponent(member.upn)}`) : undefined}
                       >
                         <TableCell>
                           <div>
@@ -545,13 +545,15 @@ export default function DashboardPage() {
                           {formatCurrency(member.cost_monthly)}
                         </TableCell>
                         <TableCell className="text-right">
-                          <Link
-                            className="inline-flex h-9 items-center justify-center rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-slate-700 transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8bd80b] focus-visible:ring-offset-2"
-                            href={`/assistant?user=${encodeURIComponent(member.upn)}`}
-                            onClick={(event) => event.stopPropagation()}
-                          >
-                            Review
-                          </Link>
+                          {ASSISTANT_ENABLED && (
+                            <Link
+                              className="inline-flex h-9 items-center justify-center rounded-lg border border-gray-200 bg-white px-3 text-sm font-medium text-slate-700 transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8bd80b] focus-visible:ring-offset-2"
+                              href={`/assistant?user=${encodeURIComponent(member.upn)}`}
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              Review
+                            </Link>
+                          )}
                         </TableCell>
                       </TableRow>
                     )) : (

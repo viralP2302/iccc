@@ -8,7 +8,6 @@ import {
   AppWindow,
   BadgePlus,
   Bell,
-  Bot,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
@@ -24,7 +23,7 @@ import { AssistantWidget } from "@/components/assistant/assistant-widget";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { BrandMark, InceptionWordmark } from "@/components/layout/brand-mark";
 import { api, type NotificationItem } from "@/lib/api";
-import { DEFAULT_OPERATOR_EMAIL, DEFAULT_OPERATOR_NAME } from "@/lib/runtime-config";
+import { ASSISTANT_ENABLED, DEFAULT_OPERATOR_EMAIL, DEFAULT_OPERATOR_NAME } from "@/lib/runtime-config";
 import { cn } from "@/lib/utils";
 
 // Temporary until Entra SSO session is enforced.
@@ -59,16 +58,16 @@ const navSections: NavSection[] = [
   },
   {
     label: "Infrastructure",
-    items: [
-      { href: "/cost-optimization", label: "Cost Optimization", icon: TrendingDown },
-      { href: "/agents-usage", label: "Agents Usage", icon: Bot },
-    ],
+    items: [{ href: "/cost-optimization", label: "Cost Optimization", icon: TrendingDown }],
   },
   {
     label: "System",
     items: [
       { href: "/audit", label: "Audit Log", icon: ScrollText },
-      { href: "/assistant", label: "AI Assistant", icon: MessageSquare },
+      // AI Assistant (OpenClaw) is deferred to V2 - hidden unless explicitly enabled.
+      ...(ASSISTANT_ENABLED
+        ? [{ href: "/assistant", label: "AI Assistant", icon: MessageSquare }]
+        : []),
     ],
   },
 ];
@@ -475,7 +474,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <main className="min-h-[calc(100vh-3.5rem)] p-4 sm:p-6">{children}</main>
       </div>
 
-      <AssistantWidget />
+      {ASSISTANT_ENABLED && <AssistantWidget />}
     </div>
     </TopbarActionsContext.Provider>
   );
