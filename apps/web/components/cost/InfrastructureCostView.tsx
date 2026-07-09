@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  Building2,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
@@ -12,6 +13,7 @@ import {
   Copy,
   DollarSign,
   Folder,
+  History,
   Layers3,
   Network,
   PiggyBank,
@@ -21,6 +23,8 @@ import {
   Server,
   Sparkles,
   Tag,
+  TrendingDown,
+  TrendingUp,
   X,
 } from "lucide-react";
 import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -32,22 +36,26 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   api,
   formatRelativeTime,
+  type CostTenant,
   type InfrastructureCostOverview,
   type InfrastructureCostSyncStatus,
   type InfrastructureCostSubscription,
   type InfrastructureCostSubscriptionDetail,
+  type OrgCostTrend,
+  type SaaSPurchase,
   type SubscriptionBillingHistory,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import OrgLogAnalyticsView from "./OrgLogAnalyticsView";
+import GpuInventoryView from "./GpuInventoryView";
 
 const ENVIRONMENTS = ["Production", "Development", "QA/Test", "Staging", "Sandbox", "Pre-Production", "Other"];
 const DONUT_COLORS = ["#7c3aed", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#0ea5e9", "#34d399", "#fbbf24", "#f87171"];
+// Two billing-aligned periods (match Azure invoice boundaries) plus a custom
+// window for ad-hoc analysis. Kept deliberately small to avoid overlap.
 const COST_RANGE_OPTIONS = [
   { label: "Billing month to date", value: "billing_month_to_date" },
   { label: "Last full month", value: "last_full_month" },
-  { label: "Last 30 days", value: "last_30_days" },
-  { label: "Last 3 months", value: "last_3_months" },
   { label: "Custom range", value: "custom" },
 ];
 
@@ -157,8 +165,12 @@ function DarkSkeleton({ className }: { className?: string }) {
   return <div className={cn("animate-pulse rounded-xl bg-white/5", className)} />;
 }
 
-function Chip({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cn("inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold", className)}>{children}</span>;
+function Chip({ children, className, title }: { children: ReactNode; className?: string; title?: string }) {
+  return (
+    <span title={title} className={cn("inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-semibold", className)}>
+      {children}
+    </span>
+  );
 }
 
 function SummaryCard({
@@ -205,11 +217,13 @@ function SubscriptionCard({
   onSelect,
   onOpenTopology,
   color,
+  tenantLabel,
 }: {
   item: InfrastructureCostSubscription;
   onSelect: (item: InfrastructureCostSubscription) => void;
   onOpenTopology: (subscriptionId: string) => void;
   color?: string;
+  tenantLabel?: string;
 }) {
   const disabledLabel = disabledDurationLabel(item);
   const disabledSpend = item.state === "Disabled" && item.cost_usd > 0;
@@ -239,7 +253,7 @@ function SubscriptionCard({
           {!item.is_tagged ? <Tag className="h-3.5 w-3.5 text-amber-300" aria-label="Needs tag review" /> : null}
           <button
             aria-label={`Open cost & waste report for ${item.name}`}
-            className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-slate-400 opacity-70 transition hover:border-[#8bd80b]/40 hover:bg-[#8bd80b]/10 hover:text-[#bdf65a] group-hover:opacity-100"
+            className="flex shrink-0 items-center gap-1 rounded-lg border border-transparent bg-[#8bd80b] px-2 py-1 text-[11px] font-semibold text-[#11130c] shadow-sm transition hover:bg-[#a8f133]"
             onClick={(event) => {
               event.stopPropagation();
               onOpenTopology(item.subscription_id);
@@ -248,6 +262,7 @@ function SubscriptionCard({
             type="button"
           >
             <Network className="h-3.5 w-3.5" />
+            Report
           </button>
         </div>
       </div>
@@ -260,8 +275,14 @@ function SubscriptionCard({
       </p>
 
       <div className="mt-3 flex flex-wrap gap-1.5">
+        {tenantLabel ? (
+          <Chip className="border-sky-400/30 bg-sky-500/15 text-sky-100">
+            <Building2 className="mr-1 inline h-3 w-3" />
+            {tenantLabel}
+          </Chip>
+        ) : null}
         <Chip className={envClasses(item.environment)}>{shortEnv(item.environment)}</Chip>
-        <Chip className={stateClasses(item.state)}>{item.state}</Chip>
+        {item.state !== "Enabled" ? <Chip className={stateClasses(item.state)}>{item.state}</Chip> : null}
         <Chip className={item.is_tagged ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-100" : "border-amber-400/30 bg-amber-500/15 text-amber-100"}>
           {item.is_tagged ? "Tagged" : "Needs tag"}
         </Chip>
@@ -284,9 +305,12 @@ function SubscriptionCard({
         ) : null}
       </div>
 
-      {item.owner_email ? (
-        <p className="mt-auto truncate pt-3 text-xs text-slate-500" title={item.owner_email}>
-          Owner: {item.owner_email}
+      {item.owner_email || item.enrollment_account_name ? (
+        <p
+          className="mt-auto truncate pt-3 text-xs text-slate-500"
+          title={item.owner_email || item.enrollment_account_name || ""}
+        >
+          {item.owner_email ? `Owner: ${item.owner_email}` : `Account owner: ${item.enrollment_account_name}`}
         </p>
       ) : null}
     </div>
@@ -374,13 +398,29 @@ function DonutOverview({
   setActiveTab,
   setGroupFilter,
   setUntaggedOnly,
+  tenantLabels,
 }: {
   overview: InfrastructureCostOverview;
   openSubscription: (item: InfrastructureCostSubscription) => void;
   setActiveTab: (value: string) => void;
   setGroupFilter: (value: string) => void;
   setUntaggedOnly: (value: boolean) => void;
+  tenantLabels?: Record<string, string>;
 }) {
+  const byTenant = useMemo(() => {
+    if (!tenantLabels || Object.keys(tenantLabels).length < 2) return [];
+    const totals = new Map<string, { cost: number; count: number }>();
+    for (const sub of overview.subscriptions) {
+      const key = sub.tenant_key ?? "";
+      const cur = totals.get(key) ?? { cost: 0, count: 0 };
+      cur.cost += sub.cost_usd;
+      cur.count += 1;
+      totals.set(key, cur);
+    }
+    return [...totals.entries()]
+      .map(([key, value]) => ({ key, label: tenantLabels[key] ?? key, ...value }))
+      .sort((a, b) => b.cost - a.cost);
+  }, [overview.subscriptions, tenantLabels]);
   const groups = useMemo(
     () =>
       [...overview.by_product_group]
@@ -398,6 +438,25 @@ function DonutOverview({
 
   return (
     <div className="space-y-5">
+      {byTenant.length > 1 ? (
+        <GlassCard className="p-5">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Spend by tenant</p>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {byTenant.map((t) => (
+              <div className="rounded-2xl border border-sky-400/20 bg-sky-500/[0.06] p-4" key={t.key}>
+                <div className="flex items-center gap-2 text-sky-100">
+                  <Building2 className="h-4 w-4" />
+                  <span className="font-semibold">{t.label}</span>
+                </div>
+                <p className="mt-2 text-2xl font-bold text-white">{money(t.cost)}</p>
+                <p className="text-xs text-slate-400">
+                  {t.count} subscription{t.count === 1 ? "" : "s"} · {percent(t.cost, overview.total_cost_usd)}% of total
+                </p>
+              </div>
+            ))}
+          </div>
+        </GlassCard>
+      ) : null}
       <GlassCard className="p-5 lg:p-6">
         {groups.length ? (
           <>
@@ -565,9 +624,11 @@ function SubscriptionTree({
   setSearch,
   untaggedOnly,
   clearUntagged,
+  tenantLabels,
 }: {
   overview: InfrastructureCostOverview;
   expandedGroups: Set<string>;
+  tenantLabels?: Record<string, string>;
   setExpandedGroups: (groups: Set<string>) => void;
   openSubscription: (item: InfrastructureCostSubscription) => void;
   openTopology: (subscriptionId: string) => void;
@@ -713,7 +774,7 @@ function SubscriptionTree({
               {[...filteredSubs]
                 .sort((a, b) => (a.cost_usd - b.cost_usd) * costDir)
                 .map((item) => (
-                  <SubscriptionCard item={item} key={item.subscription_id} onOpenTopology={openTopology} onSelect={openSubscription} />
+                  <SubscriptionCard item={item} key={item.subscription_id} onOpenTopology={openTopology} onSelect={openSubscription} tenantLabel={tenantLabels?.[item.tenant_key ?? ""]} />
                 ))}
             </div>
           ) : (
@@ -723,6 +784,8 @@ function SubscriptionTree({
           <div className="space-y-1">
             {groups && groups.length ? groups.map((group) => {
               const expanded = expandedGroups.has(group.group);
+              const wasteCount = group.subscriptions.filter((sub) => sub.is_waste_signal).length;
+              const groupSavings = group.subscriptions.reduce((sum, sub) => sum + (sub.potential_savings || 0), 0);
               return (
                 <section className="rounded-2xl border border-white/10 bg-white/[0.03]" key={group.group}>
                   <button
@@ -735,10 +798,22 @@ function SubscriptionTree({
                     }}
                     type="button"
                   >
-                    <span className="flex min-w-0 items-center gap-3">
-                      {expanded ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
-                      <span className="h-3 w-3 rounded-sm" style={{ backgroundColor: group.color }} />
+                    <span className="flex min-w-0 flex-wrap items-center gap-2">
+                      {expanded ? <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" /> : <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />}
+                      <span className="h-3 w-3 shrink-0 rounded-sm" style={{ backgroundColor: group.color }} />
                       <span className="truncate font-semibold text-slate-100">{group.group}</span>
+                      {wasteCount > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-100">
+                          <AlertTriangle className="h-3 w-3" />
+                          {wasteCount} waste
+                        </span>
+                      ) : null}
+                      {groupSavings > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#8bd80b]/30 bg-[#8bd80b]/15 px-2 py-0.5 text-[11px] font-semibold text-[#d9ff9a]">
+                          <PiggyBank className="h-3 w-3" />
+                          Save {money(groupSavings)}/mo
+                        </span>
+                      ) : null}
                     </span>
                     <span className="font-semibold text-slate-50 md:text-right">{money(group.total_cost)}</span>
                     <span className="text-sm text-slate-500 md:text-right">{group.subscriptions.length} subs</span>
@@ -746,7 +821,7 @@ function SubscriptionTree({
                   {expanded ? (
                     <div className="grid gap-3 px-3 pb-3 sm:grid-cols-2 xl:grid-cols-3">
                       {group.subscriptions.map((item) => (
-                        <SubscriptionCard color={group.color} item={item} key={item.subscription_id} onOpenTopology={openTopology} onSelect={openSubscription} />
+                        <SubscriptionCard color={group.color} item={item} key={item.subscription_id} onOpenTopology={openTopology} onSelect={openSubscription} tenantLabel={tenantLabels?.[item.tenant_key ?? ""]} />
                       ))}
                     </div>
                   ) : null}
@@ -915,6 +990,235 @@ function TrendInsightCards({ detail }: { detail: InfrastructureCostSubscriptionD
   );
 }
 
+function orgTrendMonthLabel(value: string) {
+  const date = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString("en", { month: "short", year: "2-digit" });
+}
+
+function OrgTrendCard() {
+  const [data, setData] = useState<OrgCostTrend | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [backfilling, setBackfilling] = useState(false);
+  const [checkingAnomaly, setCheckingAnomaly] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+    setError(null);
+    try {
+      setData(await api.getOrgCostTrend(6));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load spend trend.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  // Pulls up to ~13 months of historical monthly spend from Azure into our DB so
+  // the trend + projection populate immediately instead of waiting for months of
+  // snapshots to accumulate. Runs in the background; we re-poll shortly after.
+  const handleBackfill = async () => {
+    setBackfilling(true);
+    setNotice(null);
+    try {
+      const res = await api.backfillCostHistory(13);
+      setNotice(res.detail || "Backfill started. The trend will populate in a few minutes.");
+      setTimeout(() => void load(true), 8000);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Unable to start history backfill.");
+    } finally {
+      setBackfilling(false);
+    }
+  };
+
+  // Runs org spend-anomaly detection now (bypassing the once-per-month dedup) so
+  // the Teams alert path can be validated on demand, mirroring the review "test".
+  const handleAnomalyCheck = async () => {
+    setCheckingAnomaly(true);
+    setNotice(null);
+    try {
+      const res = await api.runCostAnomalyCheck();
+      if (res.detected) {
+        const pct = res.change_percent != null ? ` (+${Math.round(res.change_percent)}%)` : "";
+        setNotice(
+          `Spend anomaly detected${pct}. Teams alert ${res.teams_sent ? "sent" : "not sent (check Teams config)"}. Logged to the audit trail.`,
+        );
+      } else {
+        setNotice(res.detail || "No spend anomaly above the configured thresholds.");
+      }
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Unable to run anomaly check.");
+    } finally {
+      setCheckingAnomaly(false);
+    }
+  };
+
+  useEffect(() => {
+    void load(false);
+  }, []);
+
+  const insight = data?.insights;
+  const points = data?.trend ?? [];
+  const currentPeriod = points.length ? points[points.length - 1].billing_period : null;
+  const chartData = points.map((item) => ({
+    label: orgTrendMonthLabel(item.billing_period),
+    cost: item.cost_usd,
+    current: item.billing_period === currentPeriod,
+  }));
+  const rising = (insight?.change_amount ?? 0) > 0;
+
+  return (
+    <GlassCard className="mt-4 p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="font-semibold text-white">Organization spend trend</h3>
+          <p className="mt-1 text-sm text-slate-500">
+            Total Azure spend across all subscriptions by billing month, with a month-end projection.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            className="flex items-center gap-1.5 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/20 disabled:opacity-50"
+            disabled={checkingAnomaly || loading}
+            onClick={() => void handleAnomalyCheck()}
+            title="Run spend-anomaly detection now. Posts a Teams alert + audit entry if this month's spend jumped beyond the configured thresholds."
+            type="button"
+          >
+            <AlertTriangle className={cn("h-3.5 w-3.5", checkingAnomaly && "animate-pulse")} />
+            {checkingAnomaly ? "Checking…" : "Check for anomalies"}
+          </button>
+          <button
+            className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-white/[0.08] disabled:opacity-50"
+            disabled={backfilling || loading}
+            onClick={() => void handleBackfill()}
+            title="Pull up to 13 months of historical monthly spend from Azure so the trend and projection populate immediately."
+            type="button"
+          >
+            <History className={cn("h-3.5 w-3.5", backfilling && "animate-spin")} />
+            {backfilling ? "Backfilling…" : "Backfill history"}
+          </button>
+          <button
+            className="flex items-center gap-1.5 rounded-lg border border-transparent bg-[#8bd80b] px-2.5 py-1 text-[11px] font-semibold text-[#11130c] hover:bg-[#a8f133] disabled:opacity-50"
+            disabled={refreshing || loading}
+            onClick={() => void load(true)}
+            type="button"
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {notice ? (
+        <div className="mt-3 rounded-xl border border-[#8bd80b]/25 bg-[#8bd80b]/10 px-3 py-2 text-xs text-[#d9ff9a]">
+          {notice}
+        </div>
+      ) : null}
+
+      {loading ? (
+        <div className="mt-4 flex h-56 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.02]">
+          <RefreshCw className="h-5 w-5 animate-spin text-slate-500" />
+        </div>
+      ) : error ? (
+        <div className="mt-4 rounded-2xl border border-amber-400/20 bg-amber-500/10 p-4 text-sm text-amber-100">{error}</div>
+      ) : chartData.length < 2 ? (
+        <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03] p-6 text-center">
+          <Layers3 className="mx-auto mb-3 h-8 w-8 text-purple-200" />
+          <p className="font-semibold text-white">Trend builds as monthly snapshots accumulate</p>
+          <p className="mt-2 text-sm text-slate-500">
+            Each sync stores a monthly total per subscription. Once two or more billing months are captured, the
+            organization trend and projection appear here.
+          </p>
+          <button
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#8bd80b] px-3 py-1.5 text-xs font-semibold text-[#11130c] hover:bg-[#a8f133] disabled:opacity-50"
+            disabled={backfilling}
+            onClick={() => void handleBackfill()}
+            type="button"
+          >
+            <History className={cn("h-3.5 w-3.5", backfilling && "animate-spin")} />
+            {backfilling ? "Backfilling…" : "Backfill up to 13 months now"}
+          </button>
+          <p className="mt-2 text-xs text-slate-600">
+            Pulls historical monthly spend from Azure (up to its ~13-month retention) so the trend populates
+            immediately instead of waiting.
+          </p>
+        </div>
+      ) : (
+        <>
+          {insight ? (
+            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Change vs last month</p>
+                <p className={cn("mt-3 flex items-center gap-1.5 text-xl font-bold", rising ? "text-amber-200" : "text-emerald-200")}>
+                  {insight.change_amount != null ? (rising ? <TrendingUp className="h-4 w-4" /> : <TrendingDown className="h-4 w-4" />) : null}
+                  {moneySigned(insight.change_amount)}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">{percentSigned(insight.change_percent)}</p>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Projected month-end</p>
+                <p className="mt-3 text-xl font-bold text-white">{costLabel(insight.projected_month_end)}</p>
+                <p className="mt-1 text-xs text-slate-500">{insight.projection_method.replaceAll("_", " ")}</p>
+              </div>
+              <div
+                className={cn(
+                  "rounded-2xl border p-4",
+                  insight.projected_delta && insight.projected_delta > 0
+                    ? "border-amber-400/20 bg-amber-500/10 text-amber-100"
+                    : "border-emerald-400/20 bg-emerald-500/10 text-emerald-100",
+                )}
+              >
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] opacity-70">Run-rate risk</p>
+                <p className="mt-3 text-xl font-bold">
+                  {insight.confidence === "low" ? "Limited" : insight.projected_delta && insight.projected_delta > 0 ? "Increasing" : "Stable"}
+                </p>
+                <p className="mt-1 text-xs opacity-80">
+                  {insight.projected_delta != null ? `${moneySigned(insight.projected_delta)} vs last month` : "More history needed"}
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="mt-4 h-56 w-full">
+            <ResponsiveContainer height="100%" width="100%">
+              <BarChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
+                <XAxis axisLine={false} dataKey="label" stroke="#64748b" tickLine={false} tick={{ fontSize: 12 }} />
+                <YAxis
+                  axisLine={false}
+                  stroke="#64748b"
+                  tickFormatter={(value: number) => money(value)}
+                  tickLine={false}
+                  tick={{ fontSize: 11 }}
+                  width={64}
+                />
+                <Tooltip
+                  contentStyle={{ background: "#11111a", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 12, color: "#e2e8f0" }}
+                  cursor={{ fill: "rgba(255,255,255,0.04)" }}
+                  formatter={(value) => [money(Number(value)), "Spend"]}
+                />
+                <Bar dataKey="cost" radius={[6, 6, 0, 0]}>
+                  {chartData.map((point) => (
+                    <Cell fill={point.current ? "#8b5cf6" : "rgba(255,255,255,0.18)"} key={point.label} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <p className="mt-2 text-xs text-slate-500">
+            The highlighted bar is the current billing month-to-date and is still accruing; the projection above
+            estimates where it lands at month-end.
+          </p>
+        </>
+      )}
+    </GlassCard>
+  );
+}
+
 function TopCostDriver({ detail }: { detail: InfrastructureCostSubscriptionDetail }) {
   const total = detail.service_breakdown.reduce((sum, item) => sum + item.cost_usd, 0);
   const top = [...detail.service_breakdown].sort((a, b) => b.cost_usd - a.cost_usd)[0];
@@ -994,6 +1298,59 @@ function ServiceBreakdown({ detail }: { detail: InfrastructureCostSubscriptionDe
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function saasTermLabel(unit: string) {
+  const u = unit.toUpperCase();
+  if (u === "P1M") return "Monthly";
+  if (u === "P1Y") return "Annual";
+  return unit;
+}
+
+function saasDate(value: string) {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString();
+}
+
+function SaaSPurchases({ purchases }: { purchases: SaaSPurchase[] }) {
+  return (
+    <div className="space-y-2">
+      {purchases.map((purchase) => (
+        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4 text-sm" key={purchase.id || purchase.name}>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="truncate font-semibold text-white">{purchase.name}</p>
+              <p className="mt-0.5 text-xs text-slate-400">
+                {[purchase.publisher_id, purchase.offer_id].filter(Boolean).join(" · ") || "Marketplace subscription"}
+              </p>
+            </div>
+            {purchase.cost_mtd != null ? <span className="shrink-0 font-semibold text-white">{money(purchase.cost_mtd)}</span> : null}
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {purchase.status ? <Chip className="border-emerald-400/30 bg-emerald-500/15 text-emerald-100">{purchase.status}</Chip> : null}
+            {purchase.plan_id ? <Chip className="border-white/10 bg-white/[0.04] text-slate-200">Plan: {purchase.plan_id}</Chip> : null}
+            {purchase.term_unit ? <Chip className="border-white/10 bg-white/[0.04] text-slate-200">Term: {saasTermLabel(purchase.term_unit)}</Chip> : null}
+            {purchase.payment_channel ? <Chip className="border-cyan-400/25 bg-cyan-500/10 text-cyan-100">{purchase.payment_channel}</Chip> : null}
+            {purchase.auto_renew != null ? (
+              <Chip className={purchase.auto_renew ? "border-amber-400/25 bg-amber-500/10 text-amber-100" : "border-white/10 bg-white/[0.04] text-slate-300"}>
+                Auto-renew {purchase.auto_renew ? "on" : "off"}
+              </Chip>
+            ) : null}
+            {purchase.is_free_trial ? <Chip className="border-white/10 bg-white/[0.04] text-slate-300">Free trial</Chip> : null}
+          </div>
+
+          {purchase.created || purchase.term_end || purchase.resource_group ? (
+            <div className="mt-3 grid gap-1 text-xs text-slate-500">
+              {purchase.created ? <span>Purchased: {saasDate(purchase.created)}</span> : null}
+              {purchase.term_end ? <span>Renews / ends: {saasDate(purchase.term_end)}</span> : null}
+              {purchase.resource_group ? <span>Resource group: {purchase.resource_group}</span> : null}
+            </div>
+          ) : null}
+        </div>
+      ))}
     </div>
   );
 }
@@ -1126,6 +1483,17 @@ function DetailDrawer({
               <ServiceBreakdown detail={detail} />
             </section>
 
+            {detail.saas_purchases && detail.saas_purchases.length > 0 ? (
+              <section className="space-y-3">
+                <h3 className="font-semibold text-white">Marketplace &amp; SaaS purchases</h3>
+                <p className="text-xs text-slate-500">
+                  Third-party subscriptions bought through Azure Marketplace (pay-as-you-go or committed).
+                  These bill under this subscription and are a common cause of sudden spend jumps.
+                </p>
+                <SaaSPurchases purchases={detail.saas_purchases} />
+              </section>
+            ) : null}
+
             <section className="space-y-3">
               <h3 className="font-semibold text-white">Operational notes</h3>
               <OperationalNotes detail={detail} />
@@ -1163,6 +1531,11 @@ function DetailDrawer({
                   <Chip className="border-purple-400/30 bg-purple-500/15 text-purple-100">{detail.subscription.product_group}</Chip>
                   <Chip className={envClasses(detail.subscription.environment)}>{detail.subscription.environment}</Chip>
                   <Chip className="border-white/10 bg-white/[0.04] text-slate-200">{detail.subscription.owner_email || "Owner not set"}</Chip>
+                  {detail.subscription.enrollment_account_name ? (
+                    <Chip className="border-cyan-400/30 bg-cyan-500/10 text-cyan-100" title="Azure enrollment-account owner (who the subscription is billed under)">
+                      Account owner: {detail.subscription.enrollment_account_name}
+                    </Chip>
+                  ) : null}
                   {detail.subscription.notes ? <Chip className="border-white/10 bg-white/[0.04] text-slate-200">{detail.subscription.notes}</Chip> : null}
                 </div>
               )}
@@ -1536,8 +1909,12 @@ export function InfrastructureCostView() {
   const [appliedCustomToDate, setAppliedCustomToDate] = useState(dateInputValue());
   const [rangeRequestNonce, setRangeRequestNonce] = useState(0);
   const [rangeError, setRangeError] = useState<string | null>(null);
+  const [tenants, setTenants] = useState<CostTenant[]>([]);
+  const [multiTenant, setMultiTenant] = useState(false);
+  const [selectedTenant, setSelectedTenant] = useState<string>("all");
 
   const buildRangeOptions = (force = false) => {
+    const tenantOpt = selectedTenant !== "all" ? { tenant: selectedTenant } : {};
     if (appliedCostRange === "custom") {
       const validationError = validateCustomRange(appliedCustomFromDate, appliedCustomToDate);
       if (validationError) {
@@ -1545,10 +1922,10 @@ export function InfrastructureCostView() {
         return null;
       }
       setRangeError(null);
-      return { force, range: appliedCostRange, fromDate: appliedCustomFromDate, toDate: appliedCustomToDate };
+      return { force, range: appliedCostRange, fromDate: appliedCustomFromDate, toDate: appliedCustomToDate, ...tenantOpt };
     }
     setRangeError(null);
-    return { force, range: appliedCostRange };
+    return { force, range: appliedCostRange, ...tenantOpt };
   };
 
   const loadOverview = async (force = false) => {
@@ -1581,7 +1958,27 @@ export function InfrastructureCostView() {
 
   useEffect(() => {
     void loadOverview(false);
-  }, [appliedCostRange, appliedCustomFromDate, appliedCustomToDate, rangeRequestNonce]);
+  }, [appliedCostRange, appliedCustomFromDate, appliedCustomToDate, rangeRequestNonce, selectedTenant]);
+
+  useEffect(() => {
+    api
+      .getCostTenants()
+      .then((res) => {
+        setTenants(res.tenants);
+        setMultiTenant(res.multi_tenant);
+      })
+      .catch(() => {
+        setTenants([]);
+        setMultiTenant(false);
+      });
+  }, []);
+
+  // key -> label map; only populated in multi-tenant mode so the per-card tenant
+  // chips and the "Spend by tenant" rollup stay hidden in single-tenant setups.
+  const tenantLabels = useMemo(
+    () => (multiTenant ? Object.fromEntries(tenants.map((t) => [t.key, t.label])) : {}),
+    [multiTenant, tenants],
+  );
 
   useEffect(() => {
     if (!overview?.syncing) return;
@@ -1838,6 +2235,66 @@ export function InfrastructureCostView() {
       <SyncBanner overview={overview} refreshing={refreshing} syncStatus={syncStatus} />
 
       <GlassCard className="relative mb-4 p-4">
+        {tenants.length > 0 ? (
+          <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-white/10 pb-3">
+            <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">
+              <Building2 className="h-3.5 w-3.5" />
+              {multiTenant ? "Tenant" : "Connected tenant"}
+            </span>
+            {multiTenant ? (
+              <>
+                <button
+                  className={cn(
+                    "rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
+                    selectedTenant === "all"
+                      ? "border-[#8bd80b] bg-[#8bd80b]/15 text-[#a8f133]"
+                      : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-white/30",
+                  )}
+                  onClick={() => setSelectedTenant("all")}
+                  type="button"
+                >
+                  All tenants
+                </button>
+                {tenants.map((t) => (
+                  <button
+                    className={cn(
+                      "rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
+                      selectedTenant === t.key
+                        ? "border-[#8bd80b] bg-[#8bd80b]/15 text-[#a8f133]"
+                        : "border-white/10 bg-white/[0.03] text-slate-300 hover:border-white/30",
+                    )}
+                    key={t.key}
+                    onClick={() => setSelectedTenant(t.key)}
+                    title={`${t.subscription_count} subscription(s)`}
+                    type="button"
+                  >
+                    {t.label}
+                    {t.subscription_count === 0 ? " (no data yet)" : ` (${t.subscription_count})`}
+                  </button>
+                ))}
+              </>
+            ) : (
+              tenants.map((t) => (
+                <span
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-xs font-semibold text-slate-300"
+                  key={t.key}
+                  title={t.subscription_count > 0 ? `Connected · ${t.subscription_count} subscription(s)` : "Configured but no data synced yet"}
+                >
+                  <span className={cn("h-2 w-2 rounded-full", t.subscription_count > 0 ? "bg-[#8bd80b]" : "bg-amber-400")} />
+                  {t.label}
+                  <span className="text-slate-500">
+                    {t.subscription_count > 0 ? `· ${t.subscription_count} subs` : "· no data yet"}
+                  </span>
+                </span>
+              ))
+            )}
+            {!multiTenant ? (
+              <span className="text-[11px] text-slate-500">
+                Add a second tenant&apos;s service principal (AZURE_DEV_*) to compare another billing account here.
+              </span>
+            ) : null}
+          </div>
+        ) : null}
         <div className="grid gap-3 xl:grid-cols-[220px_minmax(0,1fr)_auto_auto] xl:items-end">
           <label className="space-y-1.5">
             <span className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Cost period</span>
@@ -1880,16 +2337,43 @@ export function InfrastructureCostView() {
             </div>
           ) : (
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-slate-300">
-              Showing {overview.range_label || "Billing month to date"}.
-              {overview.range_start && overview.range_end ? (
-                <span className="ml-2 text-slate-500">
-                  {overview.range_start} to {overview.range_end}
-                </span>
-              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                <span>Showing {overview.range_label || "Billing month to date"}.</span>
+                {overview.range_start && overview.range_end ? (
+                  <span className="text-slate-500">
+                    {overview.range_start} → {overview.range_end}
+                  </span>
+                ) : null}
+                {overview.range_category === "usage" ? (
+                  <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
+                    Usage window
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-[#8bd80b]/15 px-2 py-0.5 text-[11px] font-semibold text-[#a8f133]">
+                    Billing-aligned
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-[11px] text-slate-500">
+                {overview.range_category === "usage"
+                  ? "Rolling window for analysis — not tied to an Azure invoice period."
+                  : "Matches Azure's billing/invoice boundaries. Invoiced after the period closes."}
+              </p>
             </div>
           )}
           <div className="space-y-1 rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-slate-300">
-            <p>{overview.data_source === "azure_live" ? "Queried from Azure Cost Management" : "Cached executive snapshot"}</p>
+            <p
+              className={cn(
+                overview.data_source === "cache_stale" && "text-amber-200",
+                overview.data_source === "azure_live" && "text-[#8bd80b]",
+              )}
+            >
+              {overview.data_source === "azure_live"
+                ? "Queried live from Azure Cost Management"
+                : overview.data_source === "cache_stale"
+                  ? "Azure rate-limited — showing last good data"
+                  : "Cached executive snapshot"}
+            </p>
             <p
               className="font-medium text-slate-500"
               title={overview.last_synced ? new Date(overview.last_synced).toLocaleString() : undefined}
@@ -1899,9 +2383,9 @@ export function InfrastructureCostView() {
           </div>
           <Button
             className="h-10 border-transparent bg-[#8bd80b] font-semibold text-[#11130c] hover:bg-[#a8f133] disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={!canRefreshCache || refreshing || isSyncing}
+            disabled={refreshing || isSyncing}
             onClick={() => void loadOverview(true)}
-            title={canRefreshCache ? "Refresh billing-month-to-date cache" : "Refresh is available for Billing month to date only"}
+            title={canRefreshCache ? "Refresh billing-month-to-date cache" : "Re-query this date range live from Azure"}
             type="button"
             variant="outline"
           >
@@ -1918,6 +2402,7 @@ export function InfrastructureCostView() {
             ["overview", "Overview"],
             ["subscriptions", "Subscriptions"],
             ["waste", "Waste Signals"],
+            ["gpu", "GPU"],
             ["log-analytics", "Log Analytics"],
             ["disabled", "Disabled Subscriptions"],
           ].map(([value, label]) => (
@@ -1932,7 +2417,8 @@ export function InfrastructureCostView() {
         </TabsList>
 
         <TabsContent className="mt-5" value="overview">
-          <DonutOverview openSubscription={openSubscription} overview={overview} setActiveTab={setActiveTab} setGroupFilter={setGroupFilter} setUntaggedOnly={setUntaggedOnly} />
+          <DonutOverview openSubscription={openSubscription} overview={overview} setActiveTab={setActiveTab} setGroupFilter={setGroupFilter} setUntaggedOnly={setUntaggedOnly} tenantLabels={tenantLabels} />
+          <OrgTrendCard />
         </TabsContent>
         <TabsContent className="mt-5" value="subscriptions">
           <SubscriptionTree
@@ -1954,11 +2440,15 @@ export function InfrastructureCostView() {
             setSearch={setSearch}
             setStateFilter={setStateFilter}
             stateFilter={stateFilter}
+            tenantLabels={tenantLabels}
             untaggedOnly={untaggedOnly}
           />
         </TabsContent>
         <TabsContent className="mt-5" value="waste">
           <WasteSignals markWaste={markWaste} markedWaste={markedWaste} openSubscription={openSubscription} openTopology={openTopology} overview={overview} syncing={processing} />
+        </TabsContent>
+        <TabsContent className="mt-5" value="gpu">
+          <GpuInventoryView />
         </TabsContent>
         <TabsContent className="mt-5" value="log-analytics">
           <OrgLogAnalyticsView />

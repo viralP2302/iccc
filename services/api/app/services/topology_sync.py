@@ -18,6 +18,7 @@ from app.services.azure_cost_service import (
     fetch_resource_detail,
     get_activity_log_last_caller,
     get_azure_mgmt_token,
+    get_mgmt_token_for_tenant,
     get_resource_cost,
     get_resource_costs,
     get_subscription_forecast,
@@ -134,12 +135,33 @@ def _properties_for(resource_type: str | None, info: dict[str, Any] | None) -> d
         return {
             "vm_size": info.get("vm_size"),
             "os_type": info.get("os_type"),
+            "license_type": info.get("license_type"),
+            "hybrid_benefit": _hybrid_benefit_status(info.get("os_type"), info.get("license_type")),
             "cpu_avg": info.get("cpu_avg"),
             "cpu_max": info.get("cpu_max"),
             "cpu_idle_days": info.get("cpu_idle_days"),
             "cpu_series": info.get("cpu_series") or [],
         }
     return None
+
+
+def _hybrid_benefit_status(os_type: str | None, license_type: str | None) -> str:
+    """Classify Azure Hybrid Benefit (AHB) usage for a VM:
+
+    * ``enabled``     - Windows VM already running with AHB (licenseType Windows_*).
+    * ``not_enabled`` - Windows VM paying full PAYG Windows licensing - a savings
+                        opportunity (enable AHB if the org owns Windows Server
+                        licenses with Software Assurance).
+    * ``byos``        - Linux VM bringing its own RHEL/SLES subscription.
+    * ``n/a``         - anything else (e.g. plain Linux), where AHB doesn't apply.
+    """
+    os_l = (os_type or "").lower()
+    lt = (license_type or "").strip()
+    if os_l == "windows":
+        return "enabled" if lt.lower().startswith("windows_") else "not_enabled"
+    if lt.upper() in {"RHEL_BYOS", "SLES_BYOS"}:
+        return "byos"
+    return "n/a"
 
 
 def _cpu_idle_days(cpu_series: list[dict[str, Any]] | None, threshold: float) -> int | None:
@@ -392,6 +414,7 @@ def run_topology_sync(subscription_id: str, force_cost: bool = False) -> None:
                     db.add(resource)
                 resource.resource_group_id = group_id
                 resource.subscription_id = subscription_id
+                resource.tenant_key = subscription.tenant_key or settings.azure_primary_tenant_key
                 resource.name = item["name"]
                 resource.resource_type = item.get("type")
                 resource.sku = item.get("sku")
@@ -478,7 +501,11 @@ def run_topology_sync(subscription_id: str, force_cost: bool = False) -> None:
 
         # Fetch waste-enrichment signals once per subscription (cheap, scoped
         # list calls) rather than per resource. These feed the classifier below.
-        mgmt_token = get_azure_mgmt_token()
+        # Use the subscription's own tenant credentials (identical to the global
+        # token for the primary tenant).
+        _tenant_key = subscription.tenant_key or settings.azure_primary_tenant_key
+        _tenant_cfg = next((t for t in settings.cost_tenants if t["key"] == _tenant_key), None)
+        mgmt_token = get_mgmt_token_for_tenant(_tenant_cfg) if _tenant_cfg else get_azure_mgmt_token()
         disk_map = list_managed_disks(subscription_id, mgmt_token) if settings.waste_detect_orphaned_disks else {}
         ip_map = list_public_ips(subscription_id, mgmt_token) if settings.waste_detect_unattached_ips else {}
         snapshot_map = list_snapshots(subscription_id, mgmt_token) if settings.waste_detect_old_snapshots else {}
@@ -512,7 +539,7 @@ def run_topology_sync(subscription_id: str, force_cost: bool = False) -> None:
                 vm.power_state = power_states.get(vm.id.lower()) or vm.power_state or "Unknown"
                 # Stash the CPU trend on the VM enrichment entry so _properties_for
                 # persists it (avg/max/series + consecutive idle days) for the UI.
-                vm_entry = vm_details.setdefault(vm.id.lower(), {"power_state": None, "vm_size": None, "os_type": None})
+                vm_entry = vm_details.setdefault(vm.id.lower(), {"power_state": None, "vm_size": None, "os_type": None, "license_type": None})
                 vm_entry["cpu_avg"] = metrics.get("cpu_avg")
                 vm_entry["cpu_max"] = metrics.get("cpu_max")
                 vm_entry["cpu_series"] = metrics.get("cpu_series") or []

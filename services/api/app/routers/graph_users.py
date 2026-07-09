@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
@@ -40,6 +42,63 @@ def search_graph_user(q: str = Query(..., min_length=2), db: Session = Depends(g
 @router.get("/graph/diagnostics", tags=["graph"])
 def graph_diagnostics():
     return graph_client.run_graph_diagnostics()
+
+
+@router.get("/graph/capabilities", tags=["graph"])
+def graph_capabilities():
+    """Which access-insight permissions the app actually has consent for.
+
+    Drives graceful degradation in the access UIs (e.g. usage/dormancy badges
+    only render when sign-in data is reachable)."""
+    return graph_client.get_graph_capabilities()
+
+
+@router.get("/graph/pim/probe", tags=["graph"])
+def pim_probe(sample_size: int = Query(default=3, ge=1, le=10)):
+    """Read-only feasibility probe for Privileged Access / PIM.
+
+    Reports whether the app can read role definitions, active (standing + PIM-activated)
+    assignments, and eligible (JIT) assignments, plus the Graph permission each needs."""
+    try:
+        return graph_client.probe_pim_access(sample_size=sample_size)
+    except Exception as exc:  # pragma: no cover - external integration safety
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+_GUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+
+@router.get("/graph/users/{user_ref}/activity", tags=["graph"])
+def graph_user_activity(user_ref: str, app_id: str | None = Query(default=None)):
+    """Diagnostic: full per-user activity for one user (read-only).
+
+    Returns profile + account status, overall/app sign-ins, active directory roles, and
+    PIM-eligible roles — the same payload the review drill-down uses. Accepts a user object
+    id (GUID) or a userPrincipalName; a UPN is resolved to the object id because the
+    role/PIM filters (principalId eq '...') require the GUID. Pass ?app_id=<appId> to also
+    pull this user's sign-ins for a specific application."""
+    user_id = user_ref
+    if not _GUID_RE.match(user_ref):
+        # Graph's /users/{key} path accepts only object-id or userPrincipalName — NOT the
+        # mail alias (what Teams usually shows). Try the direct path first, then fall back
+        # to a mail/UPN filter search so an email alias still resolves to the object id.
+        resolved = graph_client.get_directory_user(user_ref)
+        if not (resolved and resolved.get("id")):
+            matches = []
+            try:
+                matches = graph_client.search_users(user_ref)
+            except Exception:  # pragma: no cover - external integration safety
+                matches = []
+            ref_lower = user_ref.strip().lower()
+            exact = next((m for m in matches if (m.get("email") or "").lower() == ref_lower), None)
+            resolved = exact or (matches[0] if matches else None)
+        if not (resolved and resolved.get("id")):
+            raise HTTPException(status_code=404, detail=f"User not found: {user_ref}")
+        user_id = resolved["id"]
+    try:
+        return graph_client.get_user_activity(user_id, app_id)
+    except Exception as exc:  # pragma: no cover - external integration safety
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.post("/admin/graph-sync/run", tags=["admin"])

@@ -387,6 +387,238 @@ def _build_approval_card(
     }
 
 
+def send_owner_email(recipient_email: str, subject: str, html_body: str) -> tuple[bool, str]:
+    """Send a one-off HTML email to any recipient via Graph sendMail (fail-soft).
+
+    Reused by scheduled app-review notifications (reminder / finished / test)."""
+    recipient = (recipient_email or "").strip()
+    if not recipient:
+        return (False, "No recipient email.")
+
+    sender = settings.approval_email_sender or settings.graph_user_email or settings.default_operator_email
+    if not sender:
+        return (False, "Email sender is not configured (set APPROVAL_EMAIL_SENDER or GRAPH_USER_EMAIL).")
+
+    try:
+        token = get_token()
+    except Exception as exc:  # pragma: no cover - external integration safety
+        return (False, f"Email auth failed: {exc}")
+
+    payload = {
+        "message": {
+            "subject": subject,
+            "body": {"contentType": "HTML", "content": html_body},
+            "toRecipients": [{"emailAddress": {"address": recipient}}],
+        },
+        "saveToSentItems": "true",
+    }
+    try:
+        with httpx.Client(timeout=15.0) as client:
+            response = client.post(
+                f"{GRAPH_BASE_URL}/users/{sender}/sendMail",
+                headers=_graph_headers(token),
+                json=payload,
+            )
+            response.raise_for_status()
+        return (True, f"Email sent to {recipient}.")
+    except Exception as exc:  # pragma: no cover - external integration safety
+        return (False, f"Email failed: {exc}")
+
+
+def _resolve_owner_mention(owner_email: str | None, owner_name: str | None) -> dict[str, str] | None:
+    """Look up the owner's Entra identity so an Adaptive Card can @mention them.
+
+    Returns {"id", "name"} for the mention entity, or None if unresolved (fail-soft).
+    Note: a mention only pings if the owner is a member of the team; otherwise it
+    renders as plain text."""
+    email = (owner_email or "").strip()
+    if not email:
+        return None
+    try:
+        token = get_token()
+        identity = _get_graph_user_identity(token, email, owner_name)
+    except Exception:  # pragma: no cover - external integration safety
+        return None
+    if not identity or not identity.get("id"):
+        return None
+    return {"id": identity["id"], "name": identity.get("display_name") or owner_name or email}
+
+
+def send_review_teams_notification(
+    *,
+    title: str,
+    text: str,
+    facts: list[dict[str, str]],
+    actions: list[tuple[str, str]],
+    owner_email: str | None = None,
+    owner_name: str | None = None,
+) -> tuple[bool, str]:
+    """Post an app-review notification to Teams (fail-soft).
+
+    Delivery order (all work app-only / for guest tenants):
+      1. Power Automate "Workflows" webhook (Adaptive Card) — TEAMS_WORKFLOW_URL
+      2. Legacy O365 Incoming Webhook (MessageCard) — TEAMS_WEBHOOK_URL
+      3. Graph channel post with @mention (needs app consent; 403s for guests)."""
+    workflow_url = settings.teams_workflow_url
+    if workflow_url:
+        body: list[dict[str, object]] = [
+            {"type": "TextBlock", "text": title, "weight": "Bolder", "size": "Medium", "wrap": True},
+        ]
+
+        # Resolve the owner so we can @mention them (fail-soft: skip mention on any error).
+        mention = _resolve_owner_mention(owner_email, owner_name)
+        if mention:
+            at_tag = f"<at>{mention['name']}</at>"
+            body.append(
+                {
+                    "type": "TextBlock",
+                    "text": f"{at_tag} — you own the application(s) in this review.",
+                    "wrap": True,
+                    "spacing": "Small",
+                }
+            )
+
+        body.append({"type": "TextBlock", "text": text, "wrap": True, "spacing": "Small"})
+        body.append(
+            {
+                "type": "FactSet",
+                "facts": [{"title": f["name"], "value": str(f.get("value", ""))} for f in facts],
+            }
+        )
+
+        card: dict[str, object] = {
+            "type": "AdaptiveCard",
+            "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+            "version": "1.4",
+            "body": body,
+            "actions": [
+                {"type": "Action.OpenUrl", "title": label, "url": url}
+                for label, url in actions
+                if url
+            ],
+        }
+        if mention:
+            card["msteams"] = {
+                "entities": [
+                    {
+                        "type": "mention",
+                        "text": f"<at>{mention['name']}</at>",
+                        "mentioned": {"id": mention["id"], "name": mention["name"]},
+                    }
+                ]
+            }
+
+        payload = {
+            "type": "message",
+            "attachments": [
+                {
+                    "contentType": "application/vnd.microsoft.card.adaptive",
+                    "contentUrl": None,
+                    "content": card,
+                }
+            ],
+        }
+        try:
+            with httpx.Client(timeout=10.0, verify=settings.teams_webhook_verify_ssl) as client:
+                response = client.post(workflow_url, json=payload)
+                response.raise_for_status()
+            return (True, "Teams notification sent (workflow).")
+        except Exception as exc:  # pragma: no cover - external integration safety
+            return (False, f"Teams workflow webhook failed: {exc}")
+
+    webhook_url = settings.teams_webhook_url
+    if webhook_url:
+        payload = {
+            "@type": "MessageCard",
+            "@context": "https://schema.org/extensions",
+            "summary": title,
+            "themeColor": "4f46e5",
+            "title": title,
+            "text": text,
+            "sections": [{"facts": facts, "markdown": True}],
+            "potentialAction": [
+                {"@type": "OpenUri", "name": label, "targets": [{"os": "default", "uri": url}]}
+                for label, url in actions
+                if url
+            ],
+        }
+        try:
+            with httpx.Client(timeout=10.0, verify=settings.teams_webhook_verify_ssl) as client:
+                response = client.post(webhook_url, json=payload)
+                response.raise_for_status()
+            return (True, "Teams notification sent (webhook).")
+        except Exception as exc:  # pragma: no cover - external integration safety
+            return (False, f"Teams webhook failed: {exc}")
+
+    # No webhook configured: attempt the Graph channel post (needs app consent; will
+    # 403 for guest/external app-only tokens).
+    return _send_graph_channel_message(
+        title=title,
+        text=text,
+        facts=facts,
+        actions=actions,
+        recipient_email=owner_email,
+        recipient_name=owner_name,
+        mention_recipient=bool(owner_email),
+    )
+
+
+def send_cost_teams_notification(
+    *,
+    title: str,
+    text: str,
+    facts: list[dict[str, str]],
+    actions: list[tuple[str, str]],
+) -> tuple[bool, str]:
+    """Post a Cost Optimization alert (e.g. a spend anomaly) to its OWN dedicated
+    Power Automate flow / Teams channel.
+
+    Deliberately isolated from ``send_review_teams_notification``: it uses
+    ``COST_TEAMS_WORKFLOW_URL`` only and never falls back to the access-review
+    channel or the Graph channel, so cost alerts stay in their intended place.
+    Fail-soft: returns ``(False, reason)`` when unconfigured or on any error."""
+    workflow_url = settings.cost_teams_workflow_url
+    if not workflow_url:
+        return (False, "Cost Teams workflow URL is not configured (set COST_TEAMS_WORKFLOW_URL).")
+
+    body: list[dict[str, object]] = [
+        {"type": "TextBlock", "text": title, "weight": "Bolder", "size": "Medium", "wrap": True},
+        {"type": "TextBlock", "text": text, "wrap": True, "spacing": "Small"},
+        {
+            "type": "FactSet",
+            "facts": [{"title": f["name"], "value": str(f.get("value", ""))} for f in facts],
+        },
+    ]
+    card: dict[str, object] = {
+        "type": "AdaptiveCard",
+        "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+        "version": "1.4",
+        "body": body,
+        "actions": [
+            {"type": "Action.OpenUrl", "title": label, "url": url}
+            for label, url in actions
+            if url
+        ],
+    }
+    payload = {
+        "type": "message",
+        "attachments": [
+            {
+                "contentType": "application/vnd.microsoft.card.adaptive",
+                "contentUrl": None,
+                "content": card,
+            }
+        ],
+    }
+    try:
+        with httpx.Client(timeout=10.0, verify=settings.teams_webhook_verify_ssl) as client:
+            response = client.post(workflow_url, json=payload)
+            response.raise_for_status()
+        return (True, "Cost Teams notification sent (workflow).")
+    except Exception as exc:  # pragma: no cover - external integration safety
+        return (False, f"Cost Teams workflow webhook failed: {exc}")
+
+
 def send_ticket_created_notification(case_number: str, body: CaseCreate, jira_ticket_key: str, jira_ticket_url: str) -> tuple[str, str]:
     webhook_url = settings.teams_webhook_url
     request_url = f"{settings.next_public_app_url}/cases/{case_number}"

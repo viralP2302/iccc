@@ -47,9 +47,9 @@ export default function AccessIntelligencePage() {
             />
             <ActionCard
               icon={ShieldCheck}
-              title="Access Reviews"
-              description="Open manager recertification campaigns and review decisions."
-              href="/access-review"
+              title="Application Review"
+              description="Certify who can reach each enterprise app, and review their access."
+              href="/app-review"
             />
           </div>
         </CardContent>

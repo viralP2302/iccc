@@ -40,6 +40,34 @@ def test_last_full_month_window():
     assert resolved["end"] == expected_end
 
 
+def test_last_3_full_months_is_calendar_aligned():
+    resolved = _resolve_cost_range("last_3_full_months", None, None)
+    today = datetime.utcnow().date()
+    _, expected_end = _previous_month_range(today)
+    # Start is the first day of the calendar month 3 months back.
+    year, month = today.year, today.month - 3
+    while month <= 0:
+        month += 12
+        year -= 1
+    assert resolved["start"] == date(year, month, 1)
+    assert resolved["end"] == expected_end
+    assert resolved["label"] == "Last 3 full months"
+    assert resolved["category"] == "billing"
+
+
+def test_legacy_last_3_months_alias_maps_to_full_months():
+    resolved = _resolve_cost_range("last_3_months", None, None)
+    assert resolved["range"] == "last_3_full_months"
+    assert resolved["label"] == "Last 3 full months"
+
+
+def test_range_category_billing_vs_usage():
+    assert _resolve_cost_range("billing_month_to_date", None, None)["category"] == "billing"
+    assert _resolve_cost_range("last_full_month", None, None)["category"] == "billing"
+    assert _resolve_cost_range("last_30_days", None, None)["category"] == "usage"
+    assert _resolve_cost_range("custom", "2026-01-01", "2026-01-31")["category"] == "usage"
+
+
 def test_custom_range_valid():
     resolved = _resolve_cost_range("custom", "2026-01-01", "2026-01-31")
     assert resolved["start"] == date(2026, 1, 1)

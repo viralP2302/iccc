@@ -15,8 +15,8 @@ from app.mcp_server import mcp_http_app, mcp_session_manager
 from app.scheduler import start_scheduler, stop_scheduler
 from app.schemas import DashboardStatsResponse
 
-from app.routers.access_reviews import router as access_reviews_router
 from app.routers.agent import router as agent_router
+from app.routers.app_reviews import router as app_reviews_router
 from app.routers.audit import router as audit_router
 from app.routers.cases import router as cases_router
 from app.routers.cost import router as cost_router
@@ -24,7 +24,7 @@ from app.routers.dashboard import router as dashboard_intelligence_router
 from app.routers.graph_users import router as graph_users_router
 from app.routers.notifications import router as notifications_router
 from app.routers.pricing import router as pricing_router
-from app.routers.soc_triage import router as soc_triage_router
+from app.routers.security_rules import router as security_rules_router
 from app.routers.workflows import router as workflows_router
 from app.tools import router as tools_router
 
@@ -138,12 +138,12 @@ app.include_router(workflows_router)
 app.include_router(graph_users_router)
 app.include_router(notifications_router)
 app.include_router(agent_router)
-app.include_router(access_reviews_router, prefix="/api")
+app.include_router(app_reviews_router, prefix="/api")
 app.include_router(audit_router, prefix="/api")
 app.include_router(cost_router)
 app.include_router(dashboard_intelligence_router, prefix="/api")
 app.include_router(pricing_router, prefix="/api")
-app.include_router(soc_triage_router, prefix="/api")
+app.include_router(security_rules_router, prefix="/api")
 app.include_router(placeholder_router("orchestrator"), prefix="/api/orchestrator", tags=["orchestrator"])
 app.include_router(
     placeholder_router("access-intelligence"),

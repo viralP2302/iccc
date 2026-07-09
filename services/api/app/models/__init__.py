@@ -76,6 +76,10 @@ class AuditLog(Base):
     details: Mapped[str | None] = mapped_column(Text, nullable=True)
     ip_address: Mapped[str | None] = mapped_column(String(100), nullable=True)
     status: Mapped[str] = mapped_column(String(50), default="success")
+    # Which product area emitted this event (e.g. "requests", "approvals",
+    # "application_review", "scheduled_review", "security_checklist",
+    # "cost_optimization", "assistant", "system"). Surfaced in the Audit UI.
+    source: Mapped[str] = mapped_column(String(50), default="system", index=True)
 
 
 class Conversation(Base):
@@ -169,6 +173,9 @@ class SubscriptionRegistry(Base):
     __tablename__ = "subscription_registry"
 
     subscription_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # Which Azure tenant this subscription belongs to (multi-tenant cost). Server
+    # default keeps every existing row + insert on the primary tenant.
+    tenant_key: Mapped[str] = mapped_column(String(64), nullable=False, server_default="inception", index=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     state: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     product_group: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
@@ -191,6 +198,10 @@ class SubscriptionRegistry(Base):
     # When per-resource costs were last successfully refreshed from Cost
     # Management (drives the cost cache TTL and the "costs as of" banner).
     cost_fetched_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    # EA/MCA enrollment-account owner reported by Cost Management (the person the
+    # subscription is billed under). Surfaced in the UI as an actionable contact
+    # when no explicit owner has been tagged.
+    enrollment_account_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
 class SubscriptionCostHistory(Base):
@@ -266,6 +277,7 @@ class AzureResource(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     resource_group_id: Mapped[str | None] = mapped_column(String, ForeignKey("resource_groups.id"), nullable=True, index=True)
     subscription_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    tenant_key: Mapped[str] = mapped_column(String(64), nullable=False, server_default="inception", index=True)
     name: Mapped[str] = mapped_column(String, nullable=False)
     resource_type: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     sku: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -348,13 +360,14 @@ class CostFact(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
 
-from app.models.access_review import AccessReviewAssignment, AccessReviewCampaign, AccessReviewItem
-from app.models.soc_triage import (
-    SocAlert,
-    SocAlertEntity,
-    SocAnalystDecision,
-    SocEntityReputation,
-    SocRuleStat,
-    SocSimilarityEvidence,
-    SocTriageRun,
+from app.models.app_review import (
+    AppCatalogApp,
+    AppReviewApp,
+    AppReviewCampaign,
+    AppReviewGroupMemberDecision,
+    AppReviewItem,
+    ReviewSchedule,
+    ReviewScheduleApp,
+    ReviewScheduleRun,
+    SecurityRule,
 )

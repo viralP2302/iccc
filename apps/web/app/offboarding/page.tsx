@@ -1,13 +1,19 @@
-"use client";
+import { redirect } from "next/navigation";
 
-import { Suspense } from "react";
+// Onboarding and Offboarding were merged into a single view at /onboarding. This
+// route is kept only so existing deep-links keep landing on the Offboarding tab.
+export default function OffboardingRedirect({
+  searchParams,
+}: {
+  searchParams: Record<string, string | string[] | undefined>;
+}) {
+  const params = new URLSearchParams();
+  params.set("tab", "offboarding");
 
-import { WorkflowWorkspace } from "@/components/workflows/workflow-workspace";
+  for (const [key, value] of Object.entries(searchParams)) {
+    if (key === "tab") continue;
+    if (typeof value === "string" && value) params.set(key, value);
+  }
 
-export default function OffboardingPage() {
-  return (
-    <Suspense fallback={null}>
-      <WorkflowWorkspace workflowType="offboarding" />
-    </Suspense>
-  );
+  redirect(`/onboarding?${params.toString()}`);
 }

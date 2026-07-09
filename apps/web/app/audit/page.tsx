@@ -40,7 +40,26 @@ const ACTION_OPTIONS = [
   { label: "Case Created", value: "case_created" },
   { label: "Case Approved", value: "case_approved" },
   { label: "Case Rejected", value: "case_rejected" },
+  { label: "Notification", value: "notification" },
+  { label: "Config Change", value: "config_change" },
+  { label: "Other", value: "other" },
 ];
+
+// Human labels for the module a log came from (falls back to a title-cased key).
+const SOURCE_LABELS: Record<string, string> = {
+  requests: "Requests",
+  approvals: "Approvals",
+  application_review: "Application Review",
+  scheduled_review: "Scheduled Reviews",
+  security_checklist: "Security Checklist",
+  cost_optimization: "Cost Optimization",
+  assistant: "AI Assistant",
+  system: "System",
+};
+
+function sourceLabel(source: string) {
+  return SOURCE_LABELS[source] ?? toTitleLabel(source);
+}
 
 const RISK_OPTIONS = [
   { label: "All Levels", value: "" },
@@ -55,6 +74,7 @@ const EMPTY_STATS: AuditStatsResponse = {
   access_removed_today: 0,
   high_risk_events: 0,
   pending_reviews: 0,
+  sources: {},
 };
 
 const DEMO_STATS: AuditStatsResponse = {
@@ -63,12 +83,14 @@ const DEMO_STATS: AuditStatsResponse = {
   access_removed_today: 1,
   high_risk_events: 1,
   pending_reviews: 2,
+  sources: { requests: 2, approvals: 2, application_review: 1 },
 };
 
 type AuditFilters = {
   search?: string;
   action_type?: string;
   risk_level?: string;
+  source?: string;
   date_from?: string;
   date_to?: string;
 };
@@ -79,6 +101,8 @@ function buildDemoLogs(): AuditTimelineLog[] {
     {
       id: "1",
       timestamp: new Date(now - 3_600_000).toISOString(),
+      source: "approvals",
+      action: "approved",
       action_type: "case_approved",
       actor: "demo.manager@example.com",
       target_user: "demo.user1@example.com",
@@ -91,6 +115,8 @@ function buildDemoLogs(): AuditTimelineLog[] {
     {
       id: "2",
       timestamp: new Date(now - 7_200_000).toISOString(),
+      source: "requests",
+      action: "access_granted",
       action_type: "access_granted",
       actor: "System",
       target_user: "demo.user2@example.com",
@@ -103,6 +129,8 @@ function buildDemoLogs(): AuditTimelineLog[] {
     {
       id: "3",
       timestamp: new Date(now - 86_400_000).toISOString(),
+      source: "approvals",
+      action: "rejected",
       action_type: "case_rejected",
       actor: "demo.manager@example.com",
       target_user: "demo.user3@example.com",
@@ -115,6 +143,8 @@ function buildDemoLogs(): AuditTimelineLog[] {
     {
       id: "4",
       timestamp: new Date(now - 90_000_000).toISOString(),
+      source: "requests",
+      action: "request_created",
       action_type: "case_created",
       actor: "demo.manager@example.com",
       target_user: "demo.user4@example.com",
@@ -127,6 +157,8 @@ function buildDemoLogs(): AuditTimelineLog[] {
     {
       id: "5",
       timestamp: new Date(now - 172_800_000).toISOString(),
+      source: "cost_optimization",
+      action: "access_removed",
       action_type: "access_removed",
       actor: "demo.manager@example.com",
       target_user: "demo.user5@example.com",
@@ -149,6 +181,12 @@ function actionMeta(actionType: AuditActionType) {
       return { label: "Approved", icon: CheckCircle, badge: "green" as const, dot: "bg-emerald-500" };
     case "case_rejected":
       return { label: "Rejected", icon: XCircle, badge: "red" as const, dot: "bg-rose-500" };
+    case "notification":
+      return { label: "Notification", icon: Activity, badge: "gray" as const, dot: "bg-slate-400" };
+    case "config_change":
+      return { label: "Config Change", icon: Activity, badge: "yellow" as const, dot: "bg-amber-500" };
+    case "other":
+      return { label: "Event", icon: Activity, badge: "gray" as const, dot: "bg-slate-400" };
     case "case_created":
     default:
       return { label: "Case Created", icon: FolderOpen, badge: "indigo" as const, dot: "bg-[#8bd80b]" };
@@ -207,17 +245,19 @@ function filterDemoLogs(logs: AuditTimelineLog[], filters: AuditFilters): AuditT
       log.target_user,
       log.resource,
       log.case_number,
-      log.action_type,
+      log.action,
+      log.source,
       log.status,
       log.details,
     ].join(" ").toLowerCase();
     const searchMatches = filters.search ? haystack.includes(filters.search.toLowerCase()) : true;
     const actionMatches = filters.action_type ? log.action_type === filters.action_type : true;
+    const sourceMatches = filters.source ? log.source === filters.source : true;
     const riskMatches = filters.risk_level ? log.risk_level === filters.risk_level : true;
     const timestamp = new Date(log.timestamp).getTime();
     const fromMatches = filters.date_from ? timestamp >= new Date(`${filters.date_from}T00:00:00`).getTime() : true;
     const toMatches = filters.date_to ? timestamp <= new Date(`${filters.date_to}T23:59:59`).getTime() : true;
-    return searchMatches && actionMatches && riskMatches && fromMatches && toMatches;
+    return searchMatches && actionMatches && sourceMatches && riskMatches && fromMatches && toMatches;
   });
 }
 
@@ -306,6 +346,7 @@ export default function AuditPage() {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [actionType, setActionType] = useState("");
+  const [source, setSource] = useState("");
   const [riskLevel, setRiskLevel] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -330,12 +371,21 @@ export default function AuditPage() {
     () => ({
       search: debouncedSearch || undefined,
       action_type: actionType || undefined,
+      source: source || undefined,
       risk_level: riskLevel || undefined,
       date_from: dateFrom || undefined,
       date_to: dateTo || undefined,
     }),
-    [actionType, dateFrom, dateTo, debouncedSearch, riskLevel],
+    [actionType, dateFrom, dateTo, debouncedSearch, riskLevel, source],
   );
+
+  const sourceOptions = useMemo(() => {
+    const keys = Object.keys(stats.sources ?? {}).sort();
+    return [
+      { label: "All Sources", value: "" },
+      ...keys.map((key) => ({ label: sourceLabel(key), value: key })),
+    ];
+  }, [stats.sources]);
 
   useEffect(() => {
     setLoadingStats(true);
@@ -384,13 +434,14 @@ export default function AuditPage() {
       .finally(() => setLoadingLogs(false));
   }, [demoLogs, filters, page]);
 
-  const hasActiveFilters = Boolean(search || actionType || riskLevel || dateFrom || dateTo);
+  const hasActiveFilters = Boolean(search || actionType || source || riskLevel || dateFrom || dateTo);
   const logGroups = useMemo(() => groupedLogs(logsResponse.logs), [logsResponse.logs]);
 
   const clearFilters = () => {
     setSearch("");
     setDebouncedSearch("");
     setActionType("");
+    setSource("");
     setRiskLevel("");
     setDateFrom("");
     setDateTo("");
@@ -408,13 +459,14 @@ export default function AuditPage() {
       return;
     }
 
-    const header = ["Timestamp", "Action", "Actor", "Target User", "Resource", "Case Number", "Risk Level", "Details"];
+    const header = ["Timestamp", "Source", "Action", "Actor", "Target User", "Resource", "Case Number", "Risk Level", "Details"];
     const rows = logs.map((log) => [
       fullTimestamp(log.timestamp),
-      toTitleLabel(log.action_type),
+      sourceLabel(log.source),
+      log.action || toTitleLabel(log.action_type),
       log.actor,
       log.target_user,
-      log.resource,
+      log.resource || log.case_number,
       log.case_number,
       toTitleLabel(log.risk_level),
       log.details,
@@ -476,6 +528,10 @@ export default function AuditPage() {
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
+            <Select className="xl:w-48" options={sourceOptions} value={source} onChange={(event) => {
+              setSource(event.target.value);
+              setPage(1);
+            }} />
             <Select className="xl:w-52" options={ACTION_OPTIONS} value={actionType} onChange={(event) => {
               setActionType(event.target.value);
               setPage(1);
@@ -534,6 +590,7 @@ export default function AuditPage() {
                                     <Icon className="h-4 w-4" />
                                   </div>
                                   <Badge variant={meta.badge}>{meta.label}</Badge>
+                                  <Badge variant="outline" title="Where this event came from">{sourceLabel(log.source)}</Badge>
                                   <span
                                     aria-label={`${log.risk_level} risk`}
                                     className={cn("h-2.5 w-2.5 rounded-full", riskDot(log.risk_level))}
@@ -542,16 +599,25 @@ export default function AuditPage() {
                                 </div>
                                 <p className="mt-3 text-sm font-medium leading-6 text-slate-900">{log.details}</p>
                                 <p className="mt-2 break-all text-sm text-slate-500">
-                                  {log.actor} <span className="text-slate-300">-&gt;</span> {log.target_user}
+                                  {log.actor}
+                                  {log.target_user ? (
+                                    <>
+                                      {" "}
+                                      <span className="text-slate-300">-&gt;</span> {log.target_user}
+                                    </>
+                                  ) : null}
+                                  {log.resource ? <span className="text-slate-400"> · {log.resource}</span> : null}
                                 </p>
                               </div>
                               <div className="shrink-0 text-left lg:text-right">
                                 <p className="text-sm font-medium text-slate-500" title={fullTimestamp(log.timestamp)}>
                                   <ClientRelativeTime value={log.timestamp} />
                                 </p>
-                                <Link className="mt-2 inline-flex text-xs font-medium text-blue-600 hover:underline" href={`/cases/${log.case_number}`}>
-                                  {log.case_number}
-                                </Link>
+                                {log.case_number ? (
+                                  <Link className="mt-2 inline-flex text-xs font-medium text-blue-600 hover:underline" href={`/cases/${log.case_number}`}>
+                                    {log.case_number}
+                                  </Link>
+                                ) : null}
                               </div>
                             </div>
                           </div>

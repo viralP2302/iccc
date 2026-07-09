@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+
+# =============================================================================
+# Production image for the FastAPI backend.
+#
+# Differs from the dev Dockerfile in two important ways:
+#   1. No `--reload`. Reload watches the filesystem and restarts on any change -
+#      a dev convenience that is wasteful and unsafe in prod.
+#   2. A SINGLE worker. The app runs an in-process APScheduler (cost syncs,
+#      scheduled reviews, anomaly alerts). Every worker would start its own
+#      scheduler, so >1 worker = duplicate jobs and duplicate Teams alerts.
+#      Scale by keeping ONE instance, or externalize the scheduler first.
+# =============================================================================
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+# Applies DB migrations (alembic upgrade head) then starts the server. Kept in a
+# script so the migration step can't be forgotten on deploy.
+RUN chmod +x /app/entrypoint.prod.sh
+
+EXPOSE 8000
+
+ENTRYPOINT ["/app/entrypoint.prod.sh"]

@@ -5,11 +5,9 @@ import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
-  BadgeMinus,
+  AppWindow,
   BadgePlus,
   Bell,
-  ClipboardCheck,
-  CheckSquare,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
@@ -17,16 +15,15 @@ import {
   MessageSquare,
   ScrollText,
   Search,
-  ShieldAlert,
   TrendingDown,
-  UserMinus,
   UserPlus,
 } from "lucide-react";
 
+import { AssistantWidget } from "@/components/assistant/assistant-widget";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { BrandMark, InceptionWordmark } from "@/components/layout/brand-mark";
 import { api, type NotificationItem } from "@/lib/api";
-import { DEFAULT_OPERATOR_EMAIL, DEFAULT_OPERATOR_NAME } from "@/lib/runtime-config";
+import { ASSISTANT_ENABLED, DEFAULT_OPERATOR_EMAIL, DEFAULT_OPERATOR_NAME } from "@/lib/runtime-config";
 import { cn } from "@/lib/utils";
 
 // Temporary until Entra SSO session is enforced.
@@ -42,40 +39,50 @@ const LAST_SEEN_STORAGE_KEY = `iam-notifications:last-seen:${OPERATOR_EMAIL}`;
 const SHELL_COLLAPSED_STORAGE_KEY = "iam-shell-collapsed";
 const NOTIFICATION_POLL_MS = 120000;
 
-const navigation = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/cases", label: "Requests", icon: ClipboardList },
-  { href: "/approvals", label: "Approvals", icon: CheckSquare },
-  { href: "/onboarding", label: "Onboarding", icon: UserPlus },
-  { href: "/offboarding", label: "Offboarding", icon: UserMinus },
-  { href: "/add-access", label: "Add Access", icon: BadgePlus },
-  { href: "/remove-access", label: "Remove Access", icon: BadgeMinus },
-  { href: "/cost-optimization", label: "Cost Optimization", icon: TrendingDown },
-  { href: "/audit", label: "Audit Log", icon: ScrollText },
-  { href: "/assistant", label: "AI Assistant", icon: MessageSquare },
+type NavItem = { href: string; label: string; icon: typeof LayoutDashboard };
+type NavSection = { label: string; items: NavItem[] };
+
+const navSections: NavSection[] = [
+  {
+    label: "Identity & Access",
+    items: [
+      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+      { href: "/cases", label: "Requests & Approvals", icon: ClipboardList },
+      { href: "/onboarding", label: "Onboarding & Offboarding", icon: UserPlus },
+      { href: "/add-access", label: "Add & Remove Access", icon: BadgePlus },
+    ],
+  },
+  {
+    label: "Security",
+    items: [{ href: "/app-review", label: "Application Review", icon: AppWindow }],
+  },
+  {
+    label: "Infrastructure",
+    items: [{ href: "/cost-optimization", label: "Cost Optimization", icon: TrendingDown }],
+  },
+  {
+    label: "System",
+    items: [
+      { href: "/audit", label: "Audit Log", icon: ScrollText },
+      // AI Assistant (OpenClaw) is deferred to V2 - hidden unless explicitly enabled.
+      ...(ASSISTANT_ENABLED
+        ? [{ href: "/assistant", label: "AI Assistant", icon: MessageSquare }]
+        : []),
+    ],
+  },
 ];
 
-const securityNavigation = [
-  { href: "/soc-triage", label: "SOC Triage", icon: ShieldAlert },
-  { href: "/access-review", label: "Access Reviews", icon: ClipboardCheck },
-];
+const allNavItems: NavItem[] = navSections.flatMap((section) => section.items);
+
+function isNavActive(pathname: string, href: string) {
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
 
 function getPageTitle(pathname: string) {
   if (pathname.startsWith("/cases/")) return "Request Detail";
-  if (pathname === "/dashboard") return "Dashboard";
-  if (pathname === "/cases") return "Requests";
-  if (pathname === "/approvals") return "Approvals";
-  if (pathname === "/onboarding") return "Onboarding";
-  if (pathname === "/offboarding") return "Offboarding";
-  if (pathname === "/add-access") return "Add Access";
-  if (pathname === "/remove-access") return "Remove Access";
   if (pathname === "/access-intelligence") return "Access Intelligence";
-  if (pathname === "/cost-optimization") return "Cost Optimization";
-  if (pathname === "/audit") return "Audit Log";
-  if (pathname === "/assistant") return "AI Assistant";
-  if (pathname === "/soc-triage") return "SOC Triage";
-  if (pathname.startsWith("/access-review")) return "Access Reviews";
-  return "ICCC";
+  const match = allNavItems.find((item) => isNavActive(pathname, item.href));
+  return match?.label ?? "ICCC";
 }
 
 function formatRelativeTime(value: string) {
@@ -269,57 +276,43 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className={cn("flex-1 space-y-1 overflow-y-auto py-6", shellCollapsed ? "px-3" : "px-4")}>
-          {navigation.map((item) => {
-            const Icon = item.icon;
-            const active = pathname === item.href || (item.href === "/cases" && pathname.startsWith("/cases/"));
+          {navSections.map((section, sectionIndex) => (
+            <div key={section.label} className={cn(sectionIndex > 0 && "pt-4")}>
+              {shellCollapsed ? (
+                sectionIndex > 0 ? <div className="mx-auto mb-2 h-px w-8 bg-white/10" /> : null
+              ) : (
+                <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-white/35">
+                  {section.label}
+                </p>
+              )}
+              <div className="space-y-1">
+                {section.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = isNavActive(pathname, item.href);
 
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                title={shellCollapsed ? item.label : undefined}
-                className={cn(
-                  "rounded-2xl text-sm font-medium transition-colors",
-                  active
-                    ? "bg-[#8bd80b] text-[#10100f] shadow-[0_14px_34px_-24px_rgba(139,216,11,0.75)]"
-                    : "text-white/68 hover:bg-white/8 hover:text-white",
-                  shellCollapsed
-                    ? "flex justify-center px-0 py-3"
-                    : "flex items-center gap-3 px-3 py-2.5",
-                )}
-              >
-                <Icon className="h-4 w-4" />
-                {shellCollapsed ? null : item.label}
-              </Link>
-            );
-          })}
-          <div className={cn("pt-4", shellCollapsed ? "sr-only" : "")}>
-            <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-white/35">Security</p>
-          </div>
-          {securityNavigation.map((item) => {
-            const Icon = item.icon;
-            const active = pathname === item.href || (item.href === "/access-review" && pathname.startsWith("/access-review"));
-
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                title={shellCollapsed ? item.label : undefined}
-                className={cn(
-                  "rounded-2xl text-sm font-medium transition-colors",
-                  active
-                    ? "bg-[#8bd80b] text-[#10100f] shadow-[0_14px_34px_-24px_rgba(139,216,11,0.75)]"
-                    : "text-white/68 hover:bg-white/8 hover:text-white",
-                  shellCollapsed
-                    ? "flex justify-center px-0 py-3"
-                    : "flex items-center gap-3 px-3 py-2.5",
-                )}
-              >
-                <Icon className="h-4 w-4" />
-                {shellCollapsed ? null : item.label}
-              </Link>
-            );
-          })}
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      title={shellCollapsed ? item.label : undefined}
+                      className={cn(
+                        "rounded-2xl text-sm font-medium transition-colors",
+                        active
+                          ? "bg-[#8bd80b] text-[#10100f] shadow-[0_14px_34px_-24px_rgba(139,216,11,0.75)]"
+                          : "text-white/68 hover:bg-white/8 hover:text-white",
+                        shellCollapsed
+                          ? "flex justify-center px-0 py-3"
+                          : "flex items-center gap-3 px-3 py-2.5",
+                      )}
+                    >
+                      <Icon className="h-4 w-4" />
+                      {shellCollapsed ? null : item.label}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
 
         <div className={cn("border-t border-white/10 py-4", shellCollapsed ? "px-3" : "px-4")}>
@@ -458,8 +451,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <div className="border-b border-stone-200/80 bg-[#f8f6f0]/90 px-4 py-3 backdrop-blur-xl lg:hidden">
           <div className="flex gap-2 overflow-x-auto">
-            {[...navigation, ...securityNavigation].map((item) => {
-              const active = pathname === item.href || (item.href === "/cases" && pathname.startsWith("/cases/"));
+            {allNavItems.map((item) => {
+              const active = isNavActive(pathname, item.href);
               return (
                 <Link
                   key={item.href}
@@ -480,6 +473,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <main className="min-h-[calc(100vh-3.5rem)] p-4 sm:p-6">{children}</main>
       </div>
+
+      {ASSISTANT_ENABLED && <AssistantWidget />}
     </div>
     </TopbarActionsContext.Provider>
   );

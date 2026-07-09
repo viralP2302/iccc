@@ -62,9 +62,9 @@ jobs:
       - name: Build
         run: npm run build
 
-      # Advisory for now: surfaces lint findings without blocking deploys while
-      # the existing lint backlog is worked down. Flip to a hard gate (drop
-      # continue-on-error) once the tree is clean.
+      # Hard gate: lint errors fail the pipeline. `next lint` only fails on
+      # errors (the tree is error-free); the remaining react-hooks/exhaustive-deps
+      # findings are warnings and do not block. Tighten to --max-warnings=0 once
+      # those are worked down.
       - name: Lint
         run: npm run lint
-        continue-on-error: true

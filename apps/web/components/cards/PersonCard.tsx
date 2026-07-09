@@ -178,7 +178,7 @@ export function PersonCard({ card, onSelectPerson }: Props) {
             </button>
             <button
               className="rounded-full border border-rose-200 bg-white px-3.5 py-1.5 text-sm font-semibold text-rose-700 transition hover:border-rose-300 hover:bg-rose-50"
-              onClick={() => router.push(accessUrl("/remove-access", singlePerson.email, singlePerson.display_name, { step: "2" }))}
+              onClick={() => router.push(accessUrl("/add-access", singlePerson.email, singlePerson.display_name, { tab: "remove", step: "2" }))}
               type="button"
             >
               Remove Access
@@ -327,7 +327,7 @@ type MicrosoftSummary = {
   items: string[];
 };
 
-function accessUrl(path: "/add-access" | "/remove-access", email: string, displayName: string, extra?: Record<string, string>) {
+function accessUrl(path: "/add-access", email: string, displayName: string, extra?: Record<string, string>) {
   const params = new URLSearchParams({ email, name: displayName, ...(extra || {}) });
   return `${path}?${params.toString()}`;
 }

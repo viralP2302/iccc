@@ -9,3 +9,12 @@ venv
 env
 *.log
 .DS_Store
+
+# Never bake secrets into the image - injected as app settings at runtime.
+.env
+.env.*
+!.env.example
+
+.git
+.gitignore
+tests

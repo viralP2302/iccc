@@ -261,6 +261,22 @@ class RemovalOptionResponse(BaseModel):
     included_services: list[dict] = Field(default_factory=list)
     consumed_units: int | None = None
     prepaid_units: dict | None = None
+    # --- Usage intelligence (best-effort; depends on AuditLog/SignInActivity perms) ---
+    last_used_at: str | None = None
+    days_inactive: int | None = None
+    usage_status: Literal["active", "dormant", "unknown"] = "unknown"
+    usage_source: str | None = None
+    usage_note: str | None = None
+    revoke_priority: Literal["high", "medium", "low"] = "low"
+
+
+class RemovalUsageMetaResponse(BaseModel):
+    available: bool = False
+    source: str | None = None
+    message: str | None = None
+    lookback_days: int = 90
+    dormant_threshold_days: int = 60
+    dormant_count: int = 0
 
 
 class RemovalOptionsSummaryResponse(BaseModel):
@@ -275,6 +291,7 @@ class UserRemovalOptionsResponse(BaseModel):
     profile: GraphUserResponse
     options: list[RemovalOptionResponse]
     summary: RemovalOptionsSummaryResponse
+    usage: RemovalUsageMetaResponse | None = None
 
 
 class EntitlementSourceResponse(BaseModel):

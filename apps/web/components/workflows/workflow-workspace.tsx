@@ -43,7 +43,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { ManagerRoutingPanel } from "@/components/manager-routing-panel";
-import { DEFAULT_UPN_DOMAIN } from "@/lib/runtime-config";
+import { ASSISTANT_ENABLED, DEFAULT_UPN_DOMAIN } from "@/lib/runtime-config";
 import { DEFAULT_OPERATOR_EMAIL, DEFAULT_OPERATOR_NAME } from "@/lib/runtime-config";
 import { cn } from "@/lib/utils";
 
@@ -1460,9 +1460,11 @@ export function WorkflowWorkspace({ workflowType }: { workflowType: WorkflowType
                     </Button>
                   </Link>
                 ) : null}
-                <Button className="rounded-2xl" onClick={() => router.push("/assistant")} variant="outline">
-                  Return to assistant
-                </Button>
+                {ASSISTANT_ENABLED && (
+                  <Button className="rounded-2xl" onClick={() => router.push("/assistant")} variant="outline">
+                    Return to assistant
+                  </Button>
+                )}
               </div>
             </div>
           </CardContent>

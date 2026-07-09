@@ -520,7 +520,39 @@ export default function WasteSavingsReport({
   );
 }
 
+function chargeTone(label: string) {
+  return label.toLowerCase() === "usage"
+    ? { bar: "bg-[#8bd80b]/70", text: "text-[#a8f133]" }
+    : { bar: "bg-amber-400/70", text: "text-amber-300" };
+}
+
+// Flag the meters worth a second look: pre-purchased capacity (reservations /
+// commitment tiers / savings plans) and GPU SKUs — the biggest, most optimizable
+// line items. Returns a small badge spec, or null for ordinary meters.
+function meterBadge(meter: string): { label: string; className: string } | null {
+  const m = meter.toLowerCase();
+  if (/reservation|commitment tier|savings plan|reserved|prepurchase|pre-purchase/.test(m)) {
+    return { label: "Reservation", className: "border-amber-400/40 bg-amber-400/10 text-amber-300" };
+  }
+  if (/\b(h100|h200|a100|v100|t4|a10|mi300|gpu)\b/.test(m)) {
+    return { label: "GPU", className: "border-violet-400/40 bg-violet-400/10 text-violet-200" };
+  }
+  return null;
+}
+
 function ServiceBreakdown({ data, onRefresh }: { data: SubscriptionServiceBreakdown; onRefresh: () => void }) {
+  const [openServices, setOpenServices] = useState<Set<string>>(new Set());
+  const toggleService = (name: string) =>
+    setOpenServices((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) {
+        next.delete(name);
+      } else {
+        next.add(name);
+      }
+      return next;
+    });
+
   const liveServicesTotal = data.total_usd || data.services.reduce((sum, item) => sum + item.cost_usd, 0);
   // Reconcile against the SAME cached headline shown in the header + banner so
   // the user never sees two competing "totals". The per-service bars are a fresh
@@ -529,6 +561,12 @@ function ServiceBreakdown({ data, onRefresh }: { data: SubscriptionServiceBreakd
   const maxCost = data.services.reduce((max, item) => Math.max(max, item.cost_usd), 0) || 1;
   const notAttributed = Math.max(0, headline - data.resource_mapped_usd);
   const liveDrift = Math.abs(liveServicesTotal - headline);
+
+  const chargeTypes = data.charge_types ?? [];
+  const chargeTotal = chargeTypes.reduce((sum, item) => sum + item.cost_usd, 0);
+  const purchaseTotal = chargeTypes
+    .filter((item) => item.charge_type.toLowerCase() !== "usage")
+    .reduce((sum, item) => sum + item.cost_usd, 0);
 
   return (
     <div className="space-y-3">
@@ -560,34 +598,124 @@ function ServiceBreakdown({ data, onRefresh }: { data: SubscriptionServiceBreakd
         </p>
       ) : null}
 
+      {chargeTypes.length > 0 && chargeTotal > 0 ? (
+        <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px]">
+            <span className="font-medium text-slate-300">Usage vs purchases</span>
+            {purchaseTotal > 0 ? (
+              <span className="text-amber-300">
+                {money(purchaseTotal)} in reservations / purchases — billed up-front, no resource ID
+              </span>
+            ) : (
+              <span className="text-slate-500">All consumption — no reservation purchases this period</span>
+            )}
+          </div>
+          <div className="mt-2 flex h-2.5 overflow-hidden rounded-full bg-white/[0.06]">
+            {chargeTypes.map((item) => (
+              <div
+                className={cn("h-full", chargeTone(item.charge_type).bar)}
+                key={item.charge_type}
+                style={{ width: `${(item.cost_usd / chargeTotal) * 100}%` }}
+                title={`${item.charge_type}: ${money(item.cost_usd)}`}
+              />
+            ))}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
+            {chargeTypes.map((item) => (
+              <span className="flex items-center gap-1.5" key={item.charge_type}>
+                <span className={cn("inline-block h-2 w-2 rounded-full", chargeTone(item.charge_type).bar)} />
+                <span className="text-slate-400">{item.charge_type}</span>
+                <span className={cn("font-semibold", chargeTone(item.charge_type).text)}>{money(item.cost_usd)}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       {data.services.length === 0 ? (
         <p className="text-sm text-slate-400">No service-level costs returned for this period.</p>
       ) : (
         <div className="space-y-1.5">
-          {data.services.map((service) => (
-            <div className="flex items-center gap-3" key={service.service_name}>
-              <span className="w-52 shrink-0 truncate text-xs text-slate-300" title={service.service_name}>
-                {service.service_name}
-              </span>
-              <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
-                <div
-                  className="h-full rounded-full bg-[#8bd80b]/70"
-                  style={{ width: `${Math.max(3, (service.cost_usd / maxCost) * 100)}%` }}
-                />
+          {data.services.map((service) => {
+            const meters = service.meters ?? [];
+            const hasMeters = meters.length > 0;
+            const isOpen = openServices.has(service.service_name);
+            const maxMeter = meters.reduce((max, item) => Math.max(max, item.cost_usd), 0) || 1;
+            return (
+              <div key={service.service_name}>
+                <button
+                  className={cn(
+                    "flex w-full items-center gap-3 rounded-md px-1 py-0.5 text-left",
+                    hasMeters ? "cursor-pointer hover:bg-white/[0.03]" : "cursor-default",
+                  )}
+                  disabled={!hasMeters}
+                  onClick={() => hasMeters && toggleService(service.service_name)}
+                  type="button"
+                >
+                  <span className="flex w-52 shrink-0 items-center gap-1 text-xs text-slate-300">
+                    {hasMeters ? (
+                      isOpen ? (
+                        <ChevronDown className="h-3 w-3 shrink-0 text-slate-500" />
+                      ) : (
+                        <ChevronRight className="h-3 w-3 shrink-0 text-slate-500" />
+                      )
+                    ) : (
+                      <span className="w-3 shrink-0" />
+                    )}
+                    <span className="truncate" title={service.service_name}>
+                      {service.service_name}
+                    </span>
+                  </span>
+                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
+                    <div
+                      className="h-full rounded-full bg-[#8bd80b]/70"
+                      style={{ width: `${Math.max(3, (service.cost_usd / maxCost) * 100)}%` }}
+                    />
+                  </div>
+                  <span className="w-20 shrink-0 text-right text-xs font-semibold text-slate-200">{money(service.cost_usd)}</span>
+                  <span className="w-12 shrink-0 text-right text-[11px] text-slate-500">
+                    {liveServicesTotal ? Math.round((service.cost_usd / liveServicesTotal) * 100) : 0}%
+                  </span>
+                </button>
+                {isOpen && hasMeters ? (
+                  <div className="mb-1 ml-4 space-y-1 border-l border-white/[0.06] pl-3 pt-1">
+                    {meters.map((meter) => {
+                      const badge = meterBadge(meter.meter);
+                      return (
+                      <div className="flex items-center gap-3" key={meter.meter}>
+                        <span className="flex w-44 shrink-0 items-center gap-1.5 text-[11px] text-slate-400">
+                          <span className="truncate" title={meter.meter}>
+                            {meter.meter}
+                          </span>
+                          {badge ? (
+                            <span className={cn("shrink-0 rounded border px-1 py-px text-[9px] font-semibold uppercase tracking-wide", badge.className)}>
+                              {badge.label}
+                            </span>
+                          ) : null}
+                        </span>
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.04]">
+                          <div
+                            className="h-full rounded-full bg-cyan-400/50"
+                            style={{ width: `${Math.max(3, (meter.cost_usd / maxMeter) * 100)}%` }}
+                          />
+                        </div>
+                        <span className="w-20 shrink-0 text-right text-[11px] font-medium text-slate-300">{money(meter.cost_usd)}</span>
+                      </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
               </div>
-              <span className="w-20 shrink-0 text-right text-xs font-semibold text-slate-200">{money(service.cost_usd)}</span>
-              <span className="w-12 shrink-0 text-right text-[11px] text-slate-500">
-                {headline ? Math.round((service.cost_usd / headline) * 100) : 0}%
-              </span>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
       <p className="text-[11px] leading-5 text-slate-500">
-        ActualCost, billing month-to-date — the same basis as the headline spend and the resource tables. Some charges
-        (e.g. reservations / savings plans, Microsoft Defender for Cloud, networking, Marketplace, support) are billed at
-        the subscription level with no specific resource, so they show here but not against an individual resource.
+        ActualCost, billing month-to-date — the same basis as the headline spend and the resource tables. Expand a service
+        to see its meters (the specific SKUs driving the cost). Some charges (reservations / savings plans, Microsoft
+        Defender for Cloud, networking, Marketplace, support) are billed at the subscription level with no specific
+        resource, so they show here but not against an individual resource.
       </p>
     </div>
   );

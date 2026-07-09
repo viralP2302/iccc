@@ -62,6 +62,13 @@ class Settings(BaseSettings):
     # Azure Cost Management.
     cost_history_ttl_hours: float = Field(default=6.0, alias="COST_HISTORY_TTL_HOURS")
 
+    # Spend-anomaly alerting: after each cost sync, compare org month-to-date spend
+    # against the previous billing month and post a Teams alert (+ audit entry) when
+    # the jump clears BOTH thresholds. One alert per billing period (deduplicated).
+    cost_anomaly_alerts_enabled: bool = Field(default=True, alias="COST_ANOMALY_ALERTS_ENABLED")
+    cost_anomaly_change_pct: float = Field(default=25.0, alias="COST_ANOMALY_CHANGE_PCT")
+    cost_anomaly_min_amount: float = Field(default=1000.0, alias="COST_ANOMALY_MIN_AMOUNT")
+
     # Waste-detection thresholds (inventory-first; no Azure Monitor dependency).
     waste_idle_days: int = Field(default=30, alias="WASTE_IDLE_DAYS")
     waste_snapshot_age_days: int = Field(default=30, alias="WASTE_SNAPSHOT_AGE_DAYS")
@@ -106,6 +113,20 @@ class Settings(BaseSettings):
     azure_tenant_id: str | None = Field(default=None, alias="AZURE_TENANT_ID")
     azure_client_id: str | None = Field(default=None, alias="AZURE_CLIENT_ID")
     azure_client_secret: str | None = Field(default=None, alias="AZURE_CLIENT_SECRET")
+
+    # --- Multi-tenant cost (primary + optional secondary "dev" tenant) ---
+    # The primary tenant is the existing AZURE_* credentials above. A second
+    # tenant (e.g. a soon-to-be-decommissioned dev tenant) can be added via its
+    # own service principal so its cost stays visible but cleanly separated. When
+    # the AZURE_DEV_* vars are unset, the app behaves exactly as single-tenant.
+    azure_primary_tenant_key: str = Field(default="inception", alias="AZURE_PRIMARY_TENANT_KEY")
+    azure_primary_tenant_label: str = Field(default="Inception", alias="AZURE_PRIMARY_TENANT_LABEL")
+    azure_dev_tenant_key: str = Field(default="inceptiondev", alias="AZURE_DEV_TENANT_KEY")
+    azure_dev_tenant_label: str = Field(default="Inception Dev", alias="AZURE_DEV_TENANT_LABEL")
+    azure_dev_tenant_id: str | None = Field(default=None, alias="AZURE_DEV_TENANT_ID")
+    azure_dev_client_id: str | None = Field(default=None, alias="AZURE_DEV_CLIENT_ID")
+    azure_dev_client_secret: str | None = Field(default=None, alias="AZURE_DEV_CLIENT_SECRET")
+    azure_dev_cost_management_scope: str | None = Field(default=None, alias="AZURE_DEV_COST_MANAGEMENT_SCOPE")
     graph_access_token: str | None = Field(default=None, alias="GRAPH_ACCESS_TOKEN")
     graph_user_email: str | None = Field(default=None, alias="GRAPH_USER_EMAIL")
     workflow_document_parser_provider: str = Field(
@@ -135,6 +156,17 @@ class Settings(BaseSettings):
     jira_project_key: str = Field(default="EASYO", alias="JIRA_PROJECT_KEY")
 
     teams_webhook_url: str | None = Field(default=None, alias="TEAMS_WEBHOOK_URL")
+    # Power Automate "Workflows" webhook (replacement for retired O365 connectors).
+    # Expects an Adaptive Card envelope instead of a MessageCard.
+    teams_workflow_url: str | None = Field(default=None, alias="TEAMS_WORKFLOW_URL")
+    # Dedicated Power Automate "Workflows" webhook for Cost Optimization alerts
+    # (spend anomalies). Kept separate from the access-review workflow so cost
+    # alerts land in their own channel. Falls back to nothing (never the review
+    # channel) when unset.
+    cost_teams_workflow_url: str | None = Field(default=None, alias="COST_TEAMS_WORKFLOW_URL")
+    # Set to false ONLY for testing behind a TLS-intercepting corporate proxy that
+    # presents an untrusted root CA. Prefer trusting the corporate CA in production.
+    teams_webhook_verify_ssl: bool = Field(default=True, alias="TEAMS_WEBHOOK_VERIFY_SSL")
     teams_graph_team_id: str | None = Field(default=None, alias="TEAMS_GRAPH_TEAM_ID")
     teams_graph_channel_id: str | None = Field(default=None, alias="TEAMS_GRAPH_CHANNEL_ID")
     teams_graph_channel_name: str = Field(default="General", alias="TEAMS_GRAPH_CHANNEL_NAME")
@@ -146,9 +178,6 @@ class Settings(BaseSettings):
     openclaw_hooks_path: str = Field(default="/hooks", alias="OPENCLAW_HOOKS_PATH")
     openclaw_hooks_token: str | None = Field(default=None, alias="OPENCLAW_HOOKS_TOKEN")
     openclaw_agent_id: str = Field(default="main", alias="OPENCLAW_AGENT_ID")
-    soc_sentinel_workspace_id: str | None = Field(default=None, alias="SOC_SENTINEL_WORKSPACE_ID")
-    soc_sentinel_access_token: str | None = Field(default=None, alias="SOC_SENTINEL_ACCESS_TOKEN")
-    soc_sentinel_default_lookback_hours: int = Field(default=24, alias="SOC_SENTINEL_DEFAULT_LOOKBACK_HOURS")
     azure_openai_embedding_endpoint: str | None = Field(default=None, alias="AZURE_OPENAI_EMBEDDING_ENDPOINT")
     azure_openai_embedding_key: str | None = Field(default=None, alias="AZURE_OPENAI_EMBEDDING_KEY")
     azure_openai_embedding_deployment: str = Field(
@@ -159,13 +188,6 @@ class Settings(BaseSettings):
         default="2024-02-01",
         alias="AZURE_OPENAI_EMBEDDING_API_VERSION",
     )
-
-    @field_validator("soc_sentinel_default_lookback_hours", mode="before")
-    @classmethod
-    def _blank_lookback_uses_default(cls, value):
-        if value == "":
-            return 24
-        return value
 
     @field_validator("postgres_password", "database_url", "api_secret_key", "iam_skill_secret", mode="before")
     @classmethod
@@ -236,6 +258,39 @@ class Settings(BaseSettings):
         if value is None or value == "":
             return 5.0
         return value
+
+    @property
+    def cost_tenants(self) -> list[dict[str, str | None]]:
+        """Configured Azure tenants for cost sync, primary first.
+
+        The primary tenant uses the existing AZURE_* credentials. The dev tenant
+        is included only when its own AZURE_DEV_* service-principal credentials
+        are all present, so the app stays single-tenant until then.
+        """
+        tenants: list[dict[str, str | None]] = []
+        if self.azure_tenant_id and self.azure_client_id and self.azure_client_secret:
+            tenants.append(
+                {
+                    "key": self.azure_primary_tenant_key,
+                    "label": self.azure_primary_tenant_label,
+                    "tenant_id": self.azure_tenant_id,
+                    "client_id": self.azure_client_id,
+                    "client_secret": self.azure_client_secret,
+                    "scope": self.azure_cost_management_scope,
+                }
+            )
+        if self.azure_dev_tenant_id and self.azure_dev_client_id and self.azure_dev_client_secret:
+            tenants.append(
+                {
+                    "key": self.azure_dev_tenant_key,
+                    "label": self.azure_dev_tenant_label,
+                    "tenant_id": self.azure_dev_tenant_id,
+                    "client_id": self.azure_dev_client_id,
+                    "client_secret": self.azure_dev_client_secret,
+                    "scope": self.azure_dev_cost_management_scope,
+                }
+            )
+        return tenants
 
     @property
     def cors_origins(self) -> list[str]:
