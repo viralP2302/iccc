@@ -64,6 +64,28 @@ the federated MI has **Contributor + AcrPush/AcrPull**, and the apps have **AcrP
   - `*.atlassian.net` (Jira) — only if Jira enabled
   - the Power Automate / Teams webhook host(s) used for notifications
 
+## 4a. Azure RBAC for topology
+
+Microsoft Graph application permissions are not enough for resource topology.
+Graph permissions cover users, groups, licenses, audit/sign-in data, and email.
+The ICCC topology view reads Azure Resource Manager inventory, so the app
+registration's **service principal** also needs Azure RBAC on the relevant
+management group or subscriptions.
+
+Minimum for V1 topology:
+- `Reader` on the target management group or subscription scope.
+- Cost read permissions already used by the infrastructure cost dashboard.
+
+Additional permissions that improve topology evidence:
+- `Microsoft.Resources/subscriptions/resourceGroups/read`
+- `Microsoft.Resources/resources/read`
+- `Microsoft.Authorization/roleAssignments/read` for owner/role attribution
+- `Microsoft.Insights/metrics/read` for VM metrics
+- Activity Log read access for last activity / last caller evidence
+
+Without Azure RBAC Reader, Cost Management and subscription listing can still
+work, but topology sync may return no resource groups or no resources.
+
 ---
 
 ## 5. App settings — API (`api-iscc`)
