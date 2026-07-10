@@ -32,7 +32,14 @@ ARG NEXT_PUBLIC_OPERATOR_NAME=
 ARG NEXT_PUBLIC_MANAGER_UPN=
 ARG NEXT_PUBLIC_UPN_DOMAIN=example.com
 
-ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL \
+# INTERNAL_API_BASE_URL is needed at BUILD time because next.config.mjs `rewrites()`
+# bakes the /api/* -> private-API proxy destination into the routes manifest. It is
+# ALSO set as a runtime app setting (read per-request by the server-side proxy route
+# handlers). Empty in dev -> no proxy rule is generated.
+ARG INTERNAL_API_BASE_URL=
+
+ENV INTERNAL_API_BASE_URL=$INTERNAL_API_BASE_URL \
+    NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL \
     NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
     NEXT_PUBLIC_DEMO_MODE=$NEXT_PUBLIC_DEMO_MODE \
     NEXT_PUBLIC_ASSISTANT_ENABLED=$NEXT_PUBLIC_ASSISTANT_ENABLED \
@@ -70,7 +77,8 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 USER nextjs
 EXPOSE 3000
 
-# Runtime-only env (INTERNAL_API_BASE_URL, IAM_SKILL_SECRET, etc.) are provided
-# by the platform as application settings - they are read at request time by the
-# server-side proxy routes, so they do NOT need to be build args.
+# Runtime env (INTERNAL_API_BASE_URL, IAM_SKILL_SECRET, etc.) are provided by the
+# platform as application settings and read at request time by the server-side proxy
+# route handlers. INTERNAL_API_BASE_URL is additionally passed as a build arg above
+# (the next.config rewrite bakes its destination), so keep both values in sync.
 CMD ["node", "server.js"]

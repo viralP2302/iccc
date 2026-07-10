@@ -1,110 +1,180 @@
 name: Deploy (ISCC)
 
 # =============================================================================
-# Builds the two production images (Dockerfile.prod for API + Web), pushes them
-# to Azure Container Registry, and deploys them to the App Services.
+# Aligned with the Inception platform CI/CD pattern (same reusable templates
+# used by "command-center"). We do NOT run az/docker on the bare ARC runner
+# (it has neither) - the reusable workflows run each job INSIDE a tooling image
+# (ubuntu-docker-runtime / node-python-azcli) on the runner GROUP, and use the
+# federated workload-identity token mounted into the runner pod.
 #
-# Auth model (agreed with DevOps / Swetha):
-#   - Runs on a SELF-HOSTED runner inside the VNet (ACR / Postgres / apps are
-#     all behind private endpoints, so a cloud runner can't reach them).
-#   - Logs in to Azure with a GitHub *federated managed identity* (OIDC) - no
-#     stored passwords. That identity needs: Contributor + AcrPush/AcrPull on
-#     the infra resources.
+# Flow:
+#   - PR -> main:            ci-security-validation (Sonar + MegaLinter)
+#   - push -> develop:       build + scan + push both images (NO deploy)  [safe test]
+#   - push -> main / manual: build + scan + push, then deploy to App Services
 #
-# BEFORE THIS RUNS, set the following in GitHub -> Settings:
-#   Secrets:
-#     AZURE_CLIENT_ID         (federated MI - from Swetha)
-#     AZURE_TENANT_ID         (from Swetha)
-#     AZURE_SUBSCRIPTION_ID   (b2a2ffcd... shared-webapps)
-#   Variables:
-#     RESOURCE_GROUP          rg-webapps-shared-incp-uaen-001
-#     ACR_NAME                acrincpuaeniscc
-#     API_APP_NAME            api-iscc
-#     WEB_APP_NAME            web-isscc
-#     WEB_PUBLIC_URL          https://<final web url from DevOps>
-#   Runner label from DevOps: arc-runner-ghec-cortex-scale-set-01
+# Registry: our ACR  acrincpuaeniscc  (sub shared-webapps b2a2ffcd...)
+# Deploy identity: id-fc-gh-prd-incp-uaen-001 (AZURE_CLIENT_ID secret) -
+#   has AcrPush/AcrPull on the ACR. NOTE: verify it also has Contributor /
+#   Website Contributor on the App Services / RG for the deploy step.
+#
+# GitHub secrets required: AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+#   (SONAR_TOKEN only if ci-security-validation is kept)
+# GitHub variable required: WEB_PUBLIC_URL  (e.g. https://int.iscc.inception42.app)
 # =============================================================================
 
 on:
   push:
+    branches: ["main", "develop"]
+  pull_request:
     branches: ["main"]
   workflow_dispatch:
 
 permissions:
-  id-token: write        # required for OIDC federated login
-  contents: read
+  id-token: write        # federated Azure login
+  contents: read         # checkout
+  security-events: write # docker/scan uploads Trivy SARIF to code scanning
+  actions: read          # scan step reads the workflow run
+  issues: write          # scan action may open/annotate findings
 
-concurrency:
-  group: deploy-iscc
-  cancel-in-progress: false
+env:
+  RUNNER_GROUP: arc-runner-ghec-cortex-01
+  DOCKER_RUNTIME_IMAGE: acrgithubprdincpuaen001.azurecr.io/ubuntu-docker-runtime:v2
+  AZCLI_RUNTIME_IMAGE: acrgithubprdincpuaen001.azurecr.io/node-python-azcli:v1
+  ACR_NAME: acrincpuaeniscc
+  ACR_LOGIN_SERVER: acrincpuaeniscc.azurecr.io
+  SUBSCRIPTION_ID: "b2a2ffcd-4eaf-4a65-ab9d-78cb17971147"
+  RESOURCE_GROUP: rg-webapps-shared-incp-uaen-001
 
 jobs:
-  build-and-deploy:
-    runs-on: arc-runner-ghec-cortex-scale-set-01
-    environment: production
-    env:
-      ACR_LOGIN_SERVER: ${{ vars.ACR_NAME }}.azurecr.io
-      TAG: ${{ github.sha }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+  # ---- CI gate on PRs to main -----------------------------------------------
+  ci-security-validation:
+    name: Sonar & MegaLinter
+    if: github.event_name == 'pull_request'
+    uses: Shared-Inception/templates/.github/workflows/ci-security-validation.yml@main
+    with:
+      runner_group: arc-runner-ghec-cortex-01
+      app_runtime_image: "acrgithubprdincpuaen001.azurecr.io/node-python-azcli:v1"
+      sonar_project_key: iscc
+      sonar_project_name: iscc
+      sonar_host_url: "https://sonarqube-prd.int.inceptionai.ai/"
+      sonar_soft_fail: true
+      is_quality_gate: false
+      build_type: npm
+      is_unit_test_required: false
+      is_linting_required: true
+      megalinter_soft_fail: true
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
-      - name: Azure login (OIDC federated MI)
-        uses: azure/login@v2
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  # ---- Build + scan + push: API image ---------------------------------------
+  build-api:
+    name: Build API image
+    if: github.event_name != 'pull_request'
+    uses: Shared-Inception/templates/.github/workflows/build-scan-push.yml@main
+    with:
+      runner_group: arc-runner-ghec-cortex-01
+      docker_runtime_image: "acrgithubprdincpuaen001.azurecr.io/ubuntu-docker-runtime:v2"
+      # TODO(confirm): correct build_type for a plain Dockerfile (Python) image.
+      # Our Dockerfile.prod is fully self-contained, so we want a plain `docker build`.
+      build_type: docker
+      dockerfile_path: services/api/Dockerfile.prod
+      dockercontext_path: services/api
+      image_name: iscc-api
+      image_tag: ${{ github.sha }}
+      image_vuln_type: "os,library"
+      image_severity: "CRITICAL"
+      docker-scan-exit-code: "0"
+      is_acr_base_image: true
+      azure_registry_name: acrincpuaeniscc
+      ci_registry_url: acrincpuaeniscc.azurecr.io
+      subscription_id: "b2a2ffcd-4eaf-4a65-ab9d-78cb17971147"
+      is_same_tenant: true
+      is_acr_login_pswd: false
+      acr_username: acrincpuaeniscc
+      fed_cred: "true"
+      push_to_acr: true
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
 
-      - name: ACR login
-        run: az acr login --name ${{ vars.ACR_NAME }}
+  # ---- Build + scan + push: Web image (NEXT_PUBLIC_* baked at build time) ----
+  build-web:
+    name: Build Web image
+    if: github.event_name != 'pull_request'
+    uses: Shared-Inception/templates/.github/workflows/build-scan-push.yml@main
+    with:
+      runner_group: arc-runner-ghec-cortex-01
+      docker_runtime_image: "acrgithubprdincpuaen001.azurecr.io/ubuntu-docker-runtime:v2"
+      build_type: npm
+      dockerfile_path: apps/web/Dockerfile.prod
+      dockercontext_path: apps/web
+      image_name: iscc-web
+      image_tag: ${{ github.sha }}
+      image_vuln_type: "os,library"
+      image_severity: "CRITICAL"
+      docker-scan-exit-code: "0"
+      is_acr_base_image: true
+      azure_registry_name: acrincpuaeniscc
+      ci_registry_url: acrincpuaeniscc.azurecr.io
+      subscription_id: "b2a2ffcd-4eaf-4a65-ab9d-78cb17971147"
+      is_same_tenant: true
+      is_acr_login_pswd: false
+      acr_username: acrincpuaeniscc
+      fed_cred: "true"
+      push_to_acr: true
+      # NEXT_PUBLIC_* are inlined into the client bundle at build time.
+      # NEXT_PUBLIC_API_URL = the web origin: the browser calls same-origin /api/*,
+      # which the next.config rewrite proxies to the private API (INTERNAL_API_BASE_URL)
+      # over the VNet - so the API never needs a public URL.
+      build_args: |
+        NEXT_PUBLIC_APP_URL=${{ vars.WEB_PUBLIC_URL }}
+        NEXT_PUBLIC_API_URL=${{ vars.WEB_PUBLIC_URL }}
+        NEXT_PUBLIC_DEMO_MODE=false
+        INTERNAL_API_BASE_URL=https://${{ vars.API_APP_NAME }}.azurewebsites.net
+    secrets:
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
 
-      # ---- API image -------------------------------------------------------
-      - name: Build & push API image
-        run: |
-          docker build \
-            -f services/api/Dockerfile.prod \
-            -t $ACR_LOGIN_SERVER/iscc-api:$TAG \
-            -t $ACR_LOGIN_SERVER/iscc-api:latest \
-            services/api
-          docker push $ACR_LOGIN_SERVER/iscc-api:$TAG
-          docker push $ACR_LOGIN_SERVER/iscc-api:latest
+  # ---- Deploy: API (main only) ----------------------------------------------
+  deploy-api:
+    name: Deploy API
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [build-api]
+    uses: Shared-Inception/templates/.github/workflows/deploy-webapp-v2.yml@main
+    with:
+      runner_group: arc-runner-ghec-cortex-01
+      ENVIRONMENT: production
+      resource_group_name: rg-webapps-shared-incp-uaen-001
+      app_service_name: api-iscc
+      docker_runtime_image: "acrgithubprdincpuaen001.azurecr.io/node-python-azcli:v1"
+      ci_registry_url: acrincpuaeniscc.azurecr.io
+      image_name: iscc-api
+      image_tag: ${{ github.sha }}
+      fed_cred: "true"
+      is_same_tenant: true
+    secrets:
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
 
-      # ---- Web image (NEXT_PUBLIC_* are inlined at BUILD time) --------------
-      - name: Build & push Web image
-        run: |
-          docker build \
-            -f apps/web/Dockerfile.prod \
-            --build-arg NEXT_PUBLIC_APP_URL=${{ vars.WEB_PUBLIC_URL }} \
-            --build-arg NEXT_PUBLIC_API_URL=${{ vars.WEB_PUBLIC_URL }} \
-            --build-arg NEXT_PUBLIC_DEMO_MODE=false \
-            -t $ACR_LOGIN_SERVER/iscc-web:$TAG \
-            -t $ACR_LOGIN_SERVER/iscc-web:latest \
-            apps/web
-          docker push $ACR_LOGIN_SERVER/iscc-web:$TAG
-          docker push $ACR_LOGIN_SERVER/iscc-web:latest
-
-      # ---- Deploy: point each App Service at the new image tag --------------
-      # Images are pulled with the app's managed identity (DevOps enables
-      # acrUseManagedIdentityCreds on the apps), so no registry password here.
-      - name: Deploy API
-        run: |
-          az webapp config container set \
-            --name ${{ vars.API_APP_NAME }} \
-            --resource-group ${{ vars.RESOURCE_GROUP }} \
-            --container-image-name $ACR_LOGIN_SERVER/iscc-api:$TAG \
-            --container-registry-url https://$ACR_LOGIN_SERVER
-          az webapp restart \
-            --name ${{ vars.API_APP_NAME }} \
-            --resource-group ${{ vars.RESOURCE_GROUP }}
-
-      - name: Deploy Web
-        run: |
-          az webapp config container set \
-            --name ${{ vars.WEB_APP_NAME }} \
-            --resource-group ${{ vars.RESOURCE_GROUP }} \
-            --container-image-name $ACR_LOGIN_SERVER/iscc-web:$TAG \
-            --container-registry-url https://$ACR_LOGIN_SERVER
-          az webapp restart \
-            --name ${{ vars.WEB_APP_NAME }} \
-            --resource-group ${{ vars.RESOURCE_GROUP }}
+  # ---- Deploy: Web (main only) ----------------------------------------------
+  deploy-web:
+    name: Deploy Web
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [build-web]
+    uses: Shared-Inception/templates/.github/workflows/deploy-webapp-v2.yml@main
+    with:
+      runner_group: arc-runner-ghec-cortex-01
+      ENVIRONMENT: production
+      resource_group_name: rg-webapps-shared-incp-uaen-001
+      app_service_name: web-isscc
+      docker_runtime_image: "acrgithubprdincpuaen001.azurecr.io/node-python-azcli:v1"
+      ci_registry_url: acrincpuaeniscc.azurecr.io
+      image_name: iscc-web
+      image_tag: ${{ github.sha }}
+      fed_cred: "true"
+      is_same_tenant: true
+    secrets:
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
