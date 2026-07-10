@@ -22,7 +22,7 @@ name: Deploy (ISCC)
 #     API_APP_NAME            api-iscc
 #     WEB_APP_NAME            web-isscc
 #     WEB_PUBLIC_URL          https://<final web url from DevOps>
-#   Runner label from DevOps: arc-runner-ghec-cortex-01
+#   Runner label from DevOps: arc-runner-ghec-cortex-scale-set-01
 # =============================================================================
 
 on:
@@ -40,7 +40,7 @@ concurrency:
 
 jobs:
   build-and-deploy:
-    runs-on: arc-runner-ghec-cortex-01
+    runs-on: arc-runner-ghec-cortex-scale-set-01
     environment: production
     env:
       ACR_LOGIN_SERVER: ${{ vars.ACR_NAME }}.azurecr.io
