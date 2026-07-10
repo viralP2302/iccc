@@ -1,0 +1,41 @@
+name: Runner Diagnostics
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label to test"
+        required: true
+        default: "ubuntu-latest"
+        type: choice
+        options:
+          - ubuntu-latest
+          - arc-runner-ghec-cortex-01
+          - arc-runner-ghec-cortex-scale-set-01
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  check-runner:
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - name: Check runner tools
+        run: |
+          echo "Runner label: ${{ inputs.runner }}"
+          echo "PATH=$PATH"
+          command -v az
+          az version
+          command -v docker
+          docker --version
+
+      - name: Azure login smoke test
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Azure account check
+        run: az account show --output table
