@@ -30,8 +30,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  id-token: write
-  contents: read
+  id-token: write        # federated Azure login
+  contents: read         # checkout
+  security-events: write # docker/scan uploads Trivy SARIF to code scanning
+  actions: read          # scan step reads the workflow run
+  issues: write          # scan action may open/annotate findings
 
 env:
   RUNNER_GROUP: arc-runner-ghec-cortex-01
