@@ -22,7 +22,7 @@ name: Deploy (ISCC)
 #     API_APP_NAME            api-iscc
 #     WEB_APP_NAME            web-isscc
 #     WEB_PUBLIC_URL          https://<final web url from DevOps>
-#   And replace the runner label below (`iscc`) with the one Swetha gives you.
+#   Runner label from DevOps: arc-runner-ghec-cortex-scale-set-01
 # =============================================================================
 
 on:
@@ -40,8 +40,7 @@ concurrency:
 
 jobs:
   build-and-deploy:
-    # Replace `iscc` with the self-hosted runner label from DevOps.
-    runs-on: [self-hosted, iscc]
+    runs-on: arc-runner-ghec-cortex-scale-set-01
     environment: production
     env:
       ACR_LOGIN_SERVER: ${{ vars.ACR_NAME }}.azurecr.io
