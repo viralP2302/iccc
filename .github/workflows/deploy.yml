@@ -135,46 +135,68 @@ jobs:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
 
-  # ---- Deploy: API (main only) ----------------------------------------------
-  deploy-api:
-    name: Deploy API
+  # ---- Deploy: stage federated token (main only) ----------------------------
+  deploy-pre-auth:
+    name: Stage federated token
+    # The platform deploy-webapp-v2.yml template has a bug (it logs in with
+    # `--username ${{ inputs.AZURE_CLIENT_ID }}`, an input that is never declared,
+    # so --username is empty). We deploy inline instead, copying the template's
+    # WORKING pattern: a no-container job reads the workload-identity token mounted
+    # into the runner pod and hands it to the containerized deploy job via artifact.
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [build-api]
-    uses: Shared-Inception/templates/.github/workflows/deploy-webapp-v2.yml@main
-    with:
-      runner_group: arc-runner-ghec-cortex-01
-      ENVIRONMENT: production
-      resource_group_name: rg-webapps-shared-incp-uaen-001
-      app_service_name: api-iscc
-      docker_runtime_image: "acrgithubprdincpuaen001.azurecr.io/node-python-azcli:v1"
-      ci_registry_url: acrincpuaeniscc.azurecr.io
-      image_name: iscc-api
-      image_tag: ${{ github.sha }}
-      fed_cred: "true"
-      is_same_tenant: true
-    secrets:
-      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+    needs: [build-api, build-web]
+    runs-on:
+      group: arc-runner-ghec-cortex-01
+    steps:
+      - name: Stage federated token for the deploy job
+        run: |
+          mkdir -p /tmp/azure-fed
+          cp /var/run/secrets/azure/tokens/azure-identity-token /tmp/azure-fed/azure-identity-token
+      - name: Upload federated credentials artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: azure-fed-details
+          path: /tmp/azure-fed
+          retention-days: 1
 
-  # ---- Deploy: Web (main only) ----------------------------------------------
-  deploy-web:
-    name: Deploy Web
+  # ---- Deploy: API + Web to App Services (main only) ------------------------
+  deploy:
+    name: Deploy API + Web
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [build-web]
-    uses: Shared-Inception/templates/.github/workflows/deploy-webapp-v2.yml@main
-    with:
-      runner_group: arc-runner-ghec-cortex-01
-      ENVIRONMENT: production
-      resource_group_name: rg-webapps-shared-incp-uaen-001
-      app_service_name: web-isscc
-      docker_runtime_image: "acrgithubprdincpuaen001.azurecr.io/node-python-azcli:v1"
-      ci_registry_url: acrincpuaeniscc.azurecr.io
-      image_name: iscc-web
-      image_tag: ${{ github.sha }}
-      fed_cred: "true"
-      is_same_tenant: true
-    secrets:
-      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+    needs: [deploy-pre-auth]
+    runs-on:
+      group: arc-runner-ghec-cortex-01
+    container:
+      image: acrgithubprdincpuaen001.azurecr.io/node-python-azcli:v1
+      options: --user root
+    environment: production
+    steps:
+      - name: Download federated credentials artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: azure-fed-details
+          path: /tmp/azure-fed
+
+      - name: Azure login (federated managed identity)
+        run: |
+          az login --service-principal \
+            --username "${{ secrets.AZURE_CLIENT_ID }}" \
+            --tenant "${{ secrets.AZURE_TENANT_ID }}" \
+            --federated-token "$(cat /tmp/azure-fed/azure-identity-token)"
+          az account set --subscription "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
+
+      - name: Deploy API image
+        run: |
+          az webapp config container set \
+            --resource-group "$RESOURCE_GROUP" \
+            --name api-iscc \
+            --container-image-name "$ACR_LOGIN_SERVER/iscc-api:${{ github.sha }}"
+          az webapp restart --resource-group "$RESOURCE_GROUP" --name api-iscc
+
+      - name: Deploy Web image
+        run: |
+          az webapp config container set \
+            --resource-group "$RESOURCE_GROUP" \
+            --name web-isscc \
+            --container-image-name "$ACR_LOGIN_SERVER/iscc-web:${{ github.sha }}"
+          az webapp restart --resource-group "$RESOURCE_GROUP" --name web-isscc
