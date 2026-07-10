@@ -22,7 +22,8 @@ name: Deploy (ISCC)
 #     API_APP_NAME            api-iscc
 #     WEB_APP_NAME            web-isscc
 #     WEB_PUBLIC_URL          https://<final web url from DevOps>
-#   Runner label from DevOps: arc-runner-ghec-cortex-scale-set-01
+#   Temporary diagnostic runner: ubuntu-latest
+#   DevOps ARC runner candidate: arc-runner-ghec-cortex-01
 # =============================================================================
 
 on:
@@ -40,7 +41,7 @@ concurrency:
 
 jobs:
   build-and-deploy:
-    runs-on: arc-runner-ghec-cortex-scale-set-01
+    runs-on: ubuntu-latest
     environment: production
     env:
       ACR_LOGIN_SERVER: ${{ vars.ACR_NAME }}.azurecr.io
@@ -48,6 +49,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Check runner tools
+        run: |
+          echo "PATH=$PATH"
+          command -v az
+          az version
+          command -v docker
+          docker --version
 
       - name: Azure login (OIDC federated MI)
         uses: azure/login@v2
