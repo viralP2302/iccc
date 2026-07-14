@@ -1,0 +1,86 @@
+# =============================================================================
+# Self-contained PRODUCTION stack for a single VM (sandbox deployment).
+#
+# Everything runs on one Docker network on one host:
+#   - postgres  (pgvector)  : internal only
+#   - api       (FastAPI)   : internal only (browser never talks to it directly)
+#   - web       (Next.js)   : the ONLY publicly exposed service (port 80)
+#
+# The browser talks only to the web origin. The web app proxies /api/* to the
+# private API over the internal Docker network (INTERNAL_API_BASE_URL=http://api:8000),
+# exactly mirroring the private-endpoint model used in the governed cloud.
+#
+# Deploy:
+#   1. cp .env.sandbox.example .env   (and fill in the values marked REQUIRED)
+#   2. docker compose -f docker-compose.prod.yml up -d --build
+#   3. open http://<VM_PUBLIC_IP>/
+#
+# NOTE: NEXT_PUBLIC_* and INTERNAL_API_BASE_URL are baked into the web image at
+# BUILD time, so the VM's public URL must be set in .env BEFORE `up --build`.
+# =============================================================================
+services:
+  postgres:
+    image: pgvector/pgvector:pg15
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: iam_orchestrator
+      POSTGRES_USER: iam_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iam_user -d iam_orchestrator"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # Not published to the host: only reachable on the internal compose network.
+
+  api:
+    build:
+      context: ./services/api
+      dockerfile: Dockerfile.prod
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    environment:
+      # Point the API at the in-network Postgres. Keep the password in sync with
+      # POSTGRES_PASSWORD above (URL-encode any special characters).
+      DATABASE_URL: ${DATABASE_URL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # Exposed to the host ONLY for direct /health debugging during bring-up.
+    # Comment this out to keep the API fully private like the real deployment.
+    ports:
+      - "8000:8000"
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile.prod
+      args:
+        # Baked into the client bundle at build time.
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+        NEXT_PUBLIC_DEMO_MODE: ${NEXT_PUBLIC_DEMO_MODE:-false}
+        NEXT_PUBLIC_ASSISTANT_ENABLED: ${NEXT_PUBLIC_ASSISTANT_ENABLED:-false}
+        NEXT_PUBLIC_OPERATOR_EMAIL: ${NEXT_PUBLIC_OPERATOR_EMAIL:-}
+        NEXT_PUBLIC_OPERATOR_NAME: ${NEXT_PUBLIC_OPERATOR_NAME:-}
+        NEXT_PUBLIC_MANAGER_UPN: ${NEXT_PUBLIC_MANAGER_UPN:-}
+        NEXT_PUBLIC_UPN_DOMAIN: ${NEXT_PUBLIC_UPN_DOMAIN:-example.com}
+        # Bakes the /api/* -> private API rewrite destination.
+        INTERNAL_API_BASE_URL: ${INTERNAL_API_BASE_URL:-http://api:8000}
+    restart: unless-stopped
+    env_file:
+      - ./.env
+    environment:
+      # Read at request time by the server-side proxy route handlers.
+      INTERNAL_API_BASE_URL: ${INTERNAL_API_BASE_URL:-http://api:8000}
+    depends_on:
+      - api
+    # The only publicly reachable port. Maps host :80 -> container :3000.
+    ports:
+      - "80:3000"
+
+volumes:
+  postgres_data:
