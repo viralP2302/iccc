@@ -4,17 +4,7 @@ AI Access Governance Orchestrator is a full-stack IAM governance prototype for s
 
 The system is intentionally **human-in-the-loop**. It can collect evidence, create cases, open Jira tickets, send Teams notifications, route approvals, and explain access sources. It does **not** automatically modify Microsoft Entra ID, remove licenses, remove group memberships, remove app roles, or close security alerts.
 
-## Good Repository Names
-
-Recommended public-safe names:
-
-- `access-governance-orchestrator`
-- `iam-governance-orchestrator`
-- `source-aware-iam-orchestrator`
-- `evidence-based-access-governance`
-- `iam-access-intelligence-platform`
-
-Selected repo name: **`ai-access-governance-orchestrator`**. It is clear, vendor-neutral, and signals both AI-assisted workflows and secure access governance.
+> Within Inception42 this platform is also branded **ICCC — Infrastructure Capacity Command Centre**. "AI Access Governance Orchestrator" and "ICCC" refer to the same codebase.
 
 ## What This Project Demonstrates
 
@@ -35,11 +25,12 @@ This avoids unsafe decisions such as modifying a shared group when the correct a
 | --- | --- |
 | Frontend | Next.js 14 App Router, React, Tailwind CSS |
 | Backend | FastAPI, Python |
-| Database | PostgreSQL, SQLAlchemy, Alembic |
+| Database | PostgreSQL (+ pgvector), SQLAlchemy, Alembic |
 | Identity evidence | Microsoft Graph app-only integration |
-| Assistant | OpenClaw-compatible structured agent responses |
+| Cloud cost | Azure Cost Management + Azure Resource Manager (ARM) |
+| Authentication | Microsoft Entra ID (Azure AD) SSO via NextAuth — env-gated (`AUTH_GATE_ENABLED`) |
+| Assistant | OpenClaw-compatible structured agent responses (feature-flagged, V2) |
 | Workflow integrations | Jira, Microsoft Teams |
-| Security extension | SOC triage foundation with pgvector-ready design |
 
 ## Core Modules
 
@@ -52,11 +43,11 @@ This avoids unsafe decisions such as modifying a shared group when the correct a
 | Offboarding | `/offboarding` | Leaver workflow for case-driven access removal planning |
 | Add Access | `/add-access` | Existing-user access request flow |
 | Remove Access | `/remove-access` | Source-aware removal request flow |
-| Cost Optimization | `/cost-optimization` | Usage and pricing evidence for access cleanup |
+| Application Review | `/app-review` | Manager/app-owner access recertification (UAR) campaigns |
+| Access Intelligence | `/access-intelligence` | Source-aware entitlement exploration and evidence |
+| Cost Optimization | `/cost-optimization` | Azure infrastructure cost governance and waste detection (with per-subscription topology) |
 | Audit Log | `/audit` | Timeline view of access governance events |
-| AI Assistant | `/assistant` | Natural-language navigation and IAM guidance |
-| Access Reviews | `/access-review` | Manager recertification and UAR workflow |
-| SOC Triage | `/soc-triage` | Security triage memory module foundation |
+| AI Assistant | `/assistant` | Natural-language navigation and IAM guidance (feature-flagged, V2) |
 
 ## Implemented Capabilities
 
@@ -94,25 +85,23 @@ Each entitlement can include source name, source ID, evidence, recommended actio
 
 ### Cost Optimization
 
-Cost Optimization combines:
+Cost Optimization is an Azure infrastructure cost governance module. It reads from Azure Cost Management and Azure Resource Manager (ARM) to provide:
 
-- Live Graph entitlement evidence.
-- App role assignments.
-- Group-derived access.
-- License evidence.
-- Sign-in activity where available.
-- Pricing catalog rows when configured.
+- Spend overview across subscriptions, resource groups, and services.
+- Per-subscription resource topology (interactive graph of resources and relationships).
+- Waste detection (e.g. idle/stopped VMs, unattached disks, unattached public IPs, orphaned snapshots).
+- Cost trend and forecasting signals.
+- Anomaly detection with optional Microsoft Teams alerts.
 
 Production-safe cost behavior:
 
-- Unpriced items are clearly shown as unpriced.
-- Estimated pricing must be explicitly enabled.
-- Savings are not calculated for unpriced or usage-unknown items.
-- No cleanup action is executed automatically.
+- Evidence is read-only; the module reports findings and estimated savings but never deletes or resizes resources.
+- Anomaly alerting and estimated pricing are opt-in via configuration.
+- No cleanup action is executed automatically — all remediation stays human-driven.
 
-### Access Reviews
+### Application Review (Access Recertification)
 
-The Access Reviews module supports:
+The Application Review module (`/app-review`) supports:
 
 - Campaign creation.
 - Manager assignments.
@@ -123,7 +112,7 @@ The Access Reviews module supports:
 
 ### AI Assistant
 
-The assistant returns structured responses and can route users to major workflows:
+The assistant is feature-flagged (V2). When enabled, it returns structured responses and can route users to major workflows:
 
 - Dashboard
 - Requests
@@ -132,18 +121,17 @@ The assistant returns structured responses and can route users to major workflow
 - Offboarding
 - Add Access
 - Remove Access
+- Application Review
 - Cost Optimization
 - Audit Log
-- Access Reviews
-- SOC Triage
 
 The assistant is designed to guide users to the correct workflow, not to bypass approvals.
 
 ## What Is Intentionally Out of Scope
 
-These are not enabled in the current MVP:
+These are not enabled by default in the current MVP:
 
-- Production SSO/JWT enforcement.
+- **SSO enforcement.** Microsoft Entra ID SSO is implemented (NextAuth `AzureADProvider`) but the route gate is off by default. Set `AUTH_GATE_ENABLED=true` to require sign-in. Full JWT/authorization hardening is still pending.
 - Direct Microsoft Graph writeback.
 - Automatic provisioning.
 - Automatic deprovisioning.
@@ -217,6 +205,17 @@ Open:
 - API: `http://localhost:8000`
 - Health: `http://localhost:8000/health`
 
+## Deployment
+
+For server/sandbox deployment (single-host Docker Compose bundling PostgreSQL, API, and Web):
+
+- `docker-compose.prod.yml` — production/sandbox compose stack.
+- `.env.sandbox.example` — minimal environment template for a deployed host.
+- `deploy-sandbox.sh` — helper that installs Docker, clones the repo, prepares `.env`, and starts the stack.
+- `DEPLOYMENT.md` — full deployment walkthrough and operational notes.
+
+To require Entra ID sign-in on a deployed instance, set `AUTH_GATE_ENABLED=true` in the deployment environment.
+
 ## Development Commands
 
 Backend syntax check:
@@ -270,10 +269,16 @@ Removal options:
 Invoke-RestMethod "http://localhost:8000/api/users/user@example.com/removal-options" | ConvertTo-Json -Depth 10
 ```
 
-Cost optimization:
+Cost overview (Azure infrastructure spend):
 
 ```powershell
-Invoke-RestMethod "http://localhost:8000/api/cost-optimization/users/user@example.com?inactive_days=7" | ConvertTo-Json -Depth 10
+Invoke-RestMethod "http://localhost:8000/api/cost/overview" | ConvertTo-Json -Depth 10
+```
+
+Per-subscription topology:
+
+```powershell
+Invoke-RestMethod "http://localhost:8000/api/cost/subscriptions/<subscription_id>/topology" | ConvertTo-Json -Depth 10
 ```
 
 ## Pricing Catalog
@@ -342,7 +347,6 @@ Useful documents:
 - `docs/COST_INTELLIGENCE_IMPLEMENTATION_REPORT.md`
 - `docs/PRICING_CATALOG_TEMPLATE.csv`
 - `docs/iam-orchestrator-implementation-summary.html`
-- `docs/iam-orchestrator-implementation-summary.pdf`
 
 ## Security Notes
 
@@ -370,4 +374,4 @@ The strongest research framing is not "an IAM chatbot." It is:
 
 ## Status
 
-This is an MVP/prototype with live Microsoft Graph read capability, case-driven workflows, Jira/Teams integration paths, audit visibility, cost intelligence, and access review foundations. It is suitable for controlled demo and evaluation. Production rollout requires SSO, authorization hardening, tenant-specific configuration review, and explicit approval before any writeback capability is added.
+This is an MVP/prototype with live Microsoft Graph read capability, case-driven workflows, Jira/Teams integration paths, audit visibility, Azure cost intelligence, and access recertification foundations. Microsoft Entra ID SSO is implemented and can be enabled via `AUTH_GATE_ENABLED`. It is suitable for controlled demo and evaluation. Production rollout still requires authorization hardening (JWT/RBAC enforcement), TLS/HTTPS at the edge, tenant-specific configuration review, and explicit approval before any writeback capability is added.
