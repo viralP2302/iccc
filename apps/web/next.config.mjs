@@ -18,9 +18,13 @@ const nextConfig = {
   // proxy /api/* to the internal API. This keeps a single whitelisted URL (the web)
   // and never exposes the API publicly.
   //
-  // `afterFiles` = these rewrites are evaluated AFTER filesystem routes, so the
-  // existing route handlers (/api/auth for SSO, /api/cost, /api/agent) are matched
-  // first and never shadowed; only un-handled /api/* paths fall through here.
+  // `afterFiles` rewrites run AFTER filesystem routes BUT BEFORE dynamic
+  // (catch-all) route handlers. Our secret-injecting handlers - /api/cost,
+  // /api/agent - and the /api/auth SSO handler are catch-all dynamic routes, so a
+  // blanket `/api/:path*` rewrite would shadow them and strip the X-IAM-Secret
+  // header (the API then returns 403). We therefore EXCLUDE those prefixes from
+  // the proxy so they reach their handlers; every other /api/* path still proxies
+  // transparently to the private API over the VNet.
   //
   // The destination is read from INTERNAL_API_BASE_URL at BUILD time (Next bakes
   // rewrite destinations into the routes manifest). It is ALSO provided as a runtime
@@ -31,7 +35,10 @@ const nextConfig = {
     if (!internalApi) return [];
     return {
       afterFiles: [
-        { source: "/api/:path*", destination: `${internalApi}/api/:path*` },
+        {
+          source: "/api/:path((?!auth/|cost/|agent/).*)",
+          destination: `${internalApi}/api/:path`,
+        },
       ],
     };
   },

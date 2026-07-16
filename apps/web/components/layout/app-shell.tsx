@@ -12,6 +12,7 @@ import {
   ChevronRight,
   ClipboardList,
   LayoutDashboard,
+  LogOut,
   MessageSquare,
   ScrollText,
   Search,
@@ -226,6 +227,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return notifications.filter((item) => new Date(item.created_at).getTime() > lastSeen).length;
   }, [lastSeenAt, notifications]);
 
+  const handleSignOut = () => {
+    // Clear the session and hard-navigate so middleware sends us to sign-in.
+    document.cookie = "iccc_session=; path=/; max-age=0; samesite=lax";
+    window.location.assign("/auth/signin");
+  };
+
+  // Auth screens (sign-in) render standalone - no sidebar/header chrome.
+  if (pathname?.startsWith("/auth")) {
+    return <>{children}</>;
+  }
+
   return (
     <TopbarActionsContext.Provider value={setTopbarActions}>
     <div className="relative min-h-screen overflow-hidden bg-transparent text-stone-950">
@@ -327,12 +339,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <AvatarFallback>{OPERATOR_INITIALS}</AvatarFallback>
             </Avatar>
             {shellCollapsed ? null : (
-              <div>
-                <p className="text-sm font-semibold text-white">{OPERATOR_NAME}</p>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-white">{OPERATOR_NAME}</p>
                 <p className="text-xs text-white/50">Access Operations</p>
               </div>
             )}
+            {shellCollapsed ? null : (
+              <button
+                aria-label="Sign out"
+                className="rounded-xl p-2 text-white/50 transition hover:bg-white/10 hover:text-white"
+                onClick={handleSignOut}
+                title="Sign out"
+                type="button"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            )}
           </div>
+          {shellCollapsed ? (
+            <button
+              aria-label="Sign out"
+              className="mt-2 flex w-full justify-center rounded-2xl border border-white/10 bg-white/5 py-3 text-white/55 transition hover:bg-white/10 hover:text-white"
+              onClick={handleSignOut}
+              title="Sign out"
+              type="button"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          ) : null}
         </div>
       </aside>
 

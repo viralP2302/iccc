@@ -1363,40 +1363,74 @@ export type SuggestionsResponse = {
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
+// Requests that hit cold data (e.g. the cost pages' first call triggers a live
+// Azure Cost Management query) can be slow or transiently rejected, which used
+// to surface as "fetch failed" on the first click and only work on the second.
+// We retry idempotent (GET) requests a few times with exponential backoff and
+// give each attempt a generous timeout, so the UI recovers on its own.
+const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
+const DEFAULT_RETRIES = 2;
+const DEFAULT_TIMEOUT_MS = 45000;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const backoffMs = (attempt: number) => Math.min(600 * 2 ** attempt, 4000);
+
+async function requestWithRetry<T>(
+  url: string,
+  options?: RequestInit,
+  retries: number = DEFAULT_RETRIES,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<T> {
   const headers = new Headers(options?.headers);
   if (!(options?.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(`${API_BASE}${path}`, {
-    headers,
-    ...options,
-  });
 
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`API ${response.status}: ${text}`);
+  // Only retry idempotent methods so we never double-submit a create/approve.
+  const method = (options?.method ?? "GET").toUpperCase();
+  const canRetry = method === "GET" || method === "HEAD";
+  const maxAttempts = canRetry ? retries + 1 : 1;
+
+  let lastError: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { ...options, headers, signal: controller.signal });
+      clearTimeout(timer);
+
+      if (!response.ok) {
+        const text = await response.text();
+        if (canRetry && RETRYABLE_STATUS.has(response.status) && attempt < maxAttempts - 1) {
+          lastError = new Error(`API ${response.status}: ${text}`);
+          await sleep(backoffMs(attempt));
+          continue;
+        }
+        throw new Error(`API ${response.status}: ${text}`);
+      }
+
+      return (await response.json()) as T;
+    } catch (error) {
+      clearTimeout(timer);
+      lastError = error;
+      // Network error / timeout (AbortError): retry if the request is safe.
+      if (canRetry && attempt < maxAttempts - 1) {
+        await sleep(backoffMs(attempt));
+        continue;
+      }
+      throw error;
+    }
   }
 
-  return response.json() as Promise<T>;
+  throw lastError instanceof Error ? lastError : new Error("Request failed");
+}
+
+async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
+  return requestWithRetry<T>(`${API_BASE}${path}`, options);
 }
 
 async function appFetch<T>(path: string, options?: RequestInit): Promise<T> {
-  const headers = new Headers(options?.headers);
-  if (!(options?.body instanceof FormData) && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-  const response = await fetch(path, {
-    headers,
-    ...options,
-  });
-
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`API ${response.status}: ${text}`);
-  }
-
-  return response.json() as Promise<T>;
+  return requestWithRetry<T>(path, options);
 }
 
 export const api = {

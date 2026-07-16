@@ -5,6 +5,41 @@ Infra provisioned by Infra (Siva); pipeline + wire-up by DevOps (Swetha); app co
 
 ---
 
+## 0. Current status & go-live checklist (as of 2026-07-10)
+
+**State:** the app is fully built, configured, and deploying via CI/CD. Images build,
+**security-scan (Trivy)**, and push to ACR successfully. All App Service settings (§5, §6),
+Key Vault secrets, VNet integration, private DNS resolution, and **`pgvector`** are in place and verified.
+
+**Only remaining blocker — ACR image pull.** Both App Services fail to start with
+`ImagePullUnauthorizedFailure`: their **system-assigned managed identities** (enabled) need the
+**`AcrPull`** role on `acrincpuaeniscc`. Assigning a role needs elevated RBAC (Owner / User Access
+Administrator) that the app team does **not** hold, so **Infra (Siva)** must grant it. The ACR
+**admin user is Azure-Policy-blocked**, so managed identity is the only supported path.
+
+**Go-live checklist (~5 min once `AcrPull` is granted):**
+
+1. **Infra** grants `AcrPull` on `acrincpuaeniscc` to the managed identities of `api-iscc` and
+   `web-isscc` — ideally in **Terraform** so it persists across re-provisioning:
+   ```bash
+   az role assignment create --role AcrPull \
+     --assignee-object-id <app MI object id> --assignee-principal-type ServicePrincipal \
+     --scope <ACR resource id>   # repeat for both api-iscc and web-isscc
+   ```
+2. Enable managed-identity pull on both apps:
+   ```bash
+   az webapp config set -g rg-webapps-shared-incp-uaen-001 -n api-iscc  --generic-configurations "{\"acrUseManagedIdentityCreds\": true}"
+   az webapp config set -g rg-webapps-shared-incp-uaen-001 -n web-isscc --generic-configurations "{\"acrUseManagedIdentityCreds\": true}"
+   ```
+3. **Restart** both App Services.
+4. **Watch the log stream** — confirm the image pull succeeds, `alembic upgrade head` runs, API
+   `/health` is green, and the web app loads.
+5. Enable **Easy Auth SSO** (§7); Infra whitelists the final URL.
+6. **Sync `develop` with `main`** so branches don't drift (the inline-deploy fix + web→API proxy
+   currently live on `main`).
+
+---
+
 ## 1. Resource map
 
 | Component | Azure resource |
@@ -25,8 +60,20 @@ Infra provisioned by Infra (Siva); pipeline + wire-up by DevOps (Swetha); app co
 
 ## 2. Pipeline (GitHub Actions) — `.github/workflows/deploy.yml`
 
-Runs on a **self-hosted runner** in the VNet, logs in via **federated MI (OIDC)**, builds both
-`Dockerfile.prod` images, pushes to ACR, and deploys to the App Services on push to `main`.
+Runs on **self-hosted ARC runners inside the VNet**, built on the platform's **reusable workflow
+templates**. Authentication is **passwordless** via **federated managed identity (OIDC)** — no
+credentials stored in GitHub. Each run does **build → Trivy security scan → push** for both
+`Dockerfile.prod` images, then **deploys** to the App Services.
+
+**Branch strategy:**
+- `develop` → `build-scan-push` only (safe validation, no deploy).
+- `main` → build + deploy.
+
+> **Known fix baked in:** the shared `deploy-webapp-v2` template passed an *empty* `--username` to
+> `az login` (it referenced `inputs.AZURE_CLIENT_ID` instead of `secrets.AZURE_CLIENT_ID`). The
+> deploy step is therefore **inlined** in `deploy.yml` with the correct `secrets.AZURE_CLIENT_ID`.
+> The earlier `az: not found` error was resolved by moving to the containerised template tooling
+> (the raw ARC runner had no `az`/`docker` on `PATH`).
 
 **GitHub → Settings → Secrets** (from Swetha's federated MI):
 - `AZURE_CLIENT_ID`
