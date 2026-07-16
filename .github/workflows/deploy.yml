@@ -47,9 +47,13 @@ env:
 
 jobs:
   # ---- CI gate on PRs to main -----------------------------------------------
+  # NOTE: every job is guarded with `github.repository == 'Shared-Inception/ICCC'`
+  # so this org-only pipeline (ARC runners, org ACR images, reusable templates,
+  # Azure federated secrets) is SKIPPED on forks / personal mirrors instead of
+  # failing. Org behavior is unchanged.
   ci-security-validation:
     name: Sonar & MegaLinter
-    if: github.event_name == 'pull_request'
+    if: github.repository == 'Shared-Inception/ICCC' && github.event_name == 'pull_request'
     uses: Shared-Inception/templates/.github/workflows/ci-security-validation.yml@main
     with:
       runner_group: arc-runner-ghec-cortex-01
@@ -69,7 +73,7 @@ jobs:
   # ---- Build + scan + push: API image ---------------------------------------
   build-api:
     name: Build API image
-    if: github.event_name != 'pull_request'
+    if: github.repository == 'Shared-Inception/ICCC' && github.event_name != 'pull_request'
     uses: Shared-Inception/templates/.github/workflows/build-scan-push.yml@main
     with:
       runner_group: arc-runner-ghec-cortex-01
@@ -100,7 +104,7 @@ jobs:
   # ---- Build + scan + push: Web image (NEXT_PUBLIC_* baked at build time) ----
   build-web:
     name: Build Web image
-    if: github.event_name != 'pull_request'
+    if: github.repository == 'Shared-Inception/ICCC' && github.event_name != 'pull_request'
     uses: Shared-Inception/templates/.github/workflows/build-scan-push.yml@main
     with:
       runner_group: arc-runner-ghec-cortex-01
@@ -143,7 +147,7 @@ jobs:
     # so --username is empty). We deploy inline instead, copying the template's
     # WORKING pattern: a no-container job reads the workload-identity token mounted
     # into the runner pod and hands it to the containerized deploy job via artifact.
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.repository == 'Shared-Inception/ICCC' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [build-api, build-web]
     runs-on:
       group: arc-runner-ghec-cortex-01
@@ -162,7 +166,7 @@ jobs:
   # ---- Deploy: API + Web to App Services (main only) ------------------------
   deploy:
     name: Deploy API + Web
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: github.repository == 'Shared-Inception/ICCC' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: [deploy-pre-auth]
     runs-on:
       group: arc-runner-ghec-cortex-01
